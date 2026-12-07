@@ -20,7 +20,7 @@ pub struct Decorations {
     pub identity: Identity,
     pub visual_identity: VisualIdentity,
     pub parent: Option<Parent>,
-    pub creators: Vec<Entity>,
+    pub creators: Vec<Creator>,
     pub playback: PlaybackInfo,
 }
 
@@ -47,6 +47,21 @@ pub struct Cover {
 #[serde(default)]
 pub struct Parent {
     pub entity: Option<Box<Entity>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(untagged)]
+pub enum Creator {
+    Wrapped { entity: Entity },
+    Direct(Entity),
+}
+
+impl Creator {
+    fn name(&self) -> &str {
+        match self {
+            Self::Wrapped { entity } | Self::Direct(entity) => entity.name(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -386,7 +401,7 @@ mod tests {
       "item": {"uri": "spotify:track:1", "entity_type": "track", "decorations": {
         "identity": {"name": "Night Drive"},
         "visual_identity": {"cover": [{"url": "https://i/s", "size": "small"}, {"url": "https://i/l", "size": "large"}]},
-        "creators": [{"uri": "spotify:artist:a", "decorations": {"identity": {"name": "Ana"}}}, {"decorations": {"identity": {"name": "Leo"}}}],
+        "creators": [{"entity": {"uri": "spotify:artist:a", "decorations": {"identity": {"name": "Ana"}}}}, {"decorations": {"identity": {"name": "Leo"}}}],
         "parent": {"entity": {"uri": "spotify:album:x", "entity_type": "album", "decorations": {"identity": {"name": "Lights"}}}},
         "playback": {"duration_ms": 215000, "content_ratings": ["explicit"]}}},
       "context": {"uri": "spotify:playlist:p", "entity_type": "playlist", "decorations": {"identity": {"name": "Evening"}}},
