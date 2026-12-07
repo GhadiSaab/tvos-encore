@@ -1,0 +1,78 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: Format, lint, test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: TV OS next to it (the SDK with the audio stream, see Cargo.toml's [patch])
+        run: git clone --depth 1 --branch "$TVOS_REF" "https://github.com/$TVOS_REPO" ../tvos
+        env:
+          TVOS_REPO: ${{ vars.TVOS_REPO || 'DimMarr/tvos' }}
+          TVOS_REF: ${{ vars.TVOS_REF || 'main' }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Versions agree (Cargo.toml, app.toml)
+        run: tools/version.sh
+      - name: Format
+        run: cargo fmt --check
+      - name: Clippy
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Tests (headless renders included)
+        run: cargo test --locked --workspace
+
+  msrv:
+    name: Minimum Rust version
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: TV OS next to it (the SDK with the audio stream, see Cargo.toml's [patch])
+        run: git clone --depth 1 --branch "$TVOS_REF" "https://github.com/$TVOS_REPO" ../tvos
+        env:
+          TVOS_REPO: ${{ vars.TVOS_REPO || 'DimMarr/tvos' }}
+          TVOS_REF: ${{ vars.TVOS_REF || 'main' }}
+      - name: Read rust-version
+        id: msrv
+        run: echo "version=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.msrv.outputs.version }}
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo check --locked --workspace
+
+  package:
+    name: Package (x86-64)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: TV OS next to it (the SDK with the audio stream, see Cargo.toml's [patch])
+        run: git clone --depth 1 --branch "$TVOS_REF" "https://github.com/$TVOS_REPO" ../tvos
+        env:
+          TVOS_REPO: ${{ vars.TVOS_REPO || 'DimMarr/tvos' }}
+          TVOS_REF: ${{ vars.TVOS_REF || 'main' }}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: tools/package.sh x86_64-unknown-linux-gnu
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tvos-encore-package
+          path: dist/
+          retention-days: 14

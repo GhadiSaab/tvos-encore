@@ -10,7 +10,7 @@ use tungstenite::{Message, WebSocket};
 
 #[derive(Debug)]
 pub enum WsEvent {
-    Message(Incoming),
+    Message(Box<Incoming>),
     Closed(String),
 }
 
@@ -73,7 +73,7 @@ pub fn connect(addr: SocketAddr, mut on: impl FnMut(WsEvent) + Send + 'static) -
                 match ws.read() {
                     Ok(Message::Text(t)) => {
                         if let Some(m) = soloist::parse(&t) {
-                            on(WsEvent::Message(m));
+                            on(WsEvent::Message(Box::new(m)));
                         }
                     }
                     Ok(Message::Close(_)) => return on(WsEvent::Closed("Soloist closed the connection".into())),

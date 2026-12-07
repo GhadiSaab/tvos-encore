@@ -70,15 +70,7 @@ pub struct Context {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Incoming {
     Auth { logged_in: bool, is_active: bool, device_name: String },
-    State {
-        status: Status,
-        track: Option<Track>,
-        context: Option<Context>,
-        position: Option<Position>,
-        volume: Option<u32>,
-        is_active: bool,
-        options: Options,
-    },
+    State { status: Status, track: Option<Track>, context: Option<Context>, position: Option<Position>, volume: Option<u32>, is_active: bool, options: Options },
     TrackChanged(Option<Track>),
     PlaybackChanged(Status),
     Volume(u32),
@@ -115,17 +107,9 @@ pub fn track(item: &Value) -> Option<Track> {
         .unwrap_or_default();
     let cover = covers.iter().max_by_key(|c| c.1).map(|c| c.0.to_string());
     // The smallest at least "default" (300 px), else whatever there is.
-    let thumb = covers
-        .iter()
-        .filter(|c| c.1 >= 2)
-        .min_by_key(|c| c.1)
-        .or_else(|| covers.iter().max_by_key(|c| c.1))
-        .map(|c| c.0.to_string());
-    let artists: Vec<String> =
-        d["creators"].as_array().map(|a| a.iter().map(|c| name(&c["entity"])).filter(|n| !n.is_empty()).collect()).unwrap_or_default();
-    let explicit = d["playback"]["content_ratings"]
-        .as_array()
-        .is_some_and(|r| r.iter().any(|x| x.to_string().to_ascii_lowercase().contains("explicit")));
+    let thumb = covers.iter().filter(|c| c.1 >= 2).min_by_key(|c| c.1).or_else(|| covers.iter().max_by_key(|c| c.1)).map(|c| c.0.to_string());
+    let artists: Vec<String> = d["creators"].as_array().map(|a| a.iter().map(|c| name(&c["entity"])).filter(|n| !n.is_empty()).collect()).unwrap_or_default();
+    let explicit = d["playback"]["content_ratings"].as_array().is_some_and(|r| r.iter().any(|x| x.to_string().to_ascii_lowercase().contains("explicit")));
     Some(Track {
         uri,
         title: name(item),
@@ -153,11 +137,7 @@ fn status(v: &Value) -> Status {
 }
 
 fn position(v: &Value) -> Option<Position> {
-    Some(Position {
-        position_ms: v["position_ms"].as_u64()?,
-        timestamp_ms: v["timestamp_ms"].as_u64().unwrap_or(0),
-        speed: v["speed"].as_f64().unwrap_or(1.0),
-    })
+    Some(Position { position_ms: v["position_ms"].as_u64()?, timestamp_ms: v["timestamp_ms"].as_u64().unwrap_or(0), speed: v["speed"].as_f64().unwrap_or(1.0) })
 }
 
 fn options(v: &Value) -> Options {
@@ -194,9 +174,7 @@ pub fn parse(text: &str) -> Option<Incoming> {
         "context_changed" => Incoming::ContextChanged(context(&v["context"])),
         "options_changed" => Incoming::OptionsChanged(options(&v["options"])),
         "position_sync" => Incoming::Position(position(&v["position"])?),
-        "queue_changed" => Incoming::Queue(
-            v["upcoming"].as_array().map(|a| a.iter().filter_map(|e| track(&e["item"])).collect()).unwrap_or_default(),
-        ),
+        "queue_changed" => Incoming::Queue(v["upcoming"].as_array().map(|a| a.iter().filter_map(|e| track(&e["item"])).collect()).unwrap_or_default()),
         "command_result" => Incoming::CommandResult(v["command"].as_str().unwrap_or_default().to_string()),
         "error" => Incoming::Error(v["message"].as_str().unwrap_or_default().to_string()),
         other => Incoming::Other(other.to_string()),
@@ -250,7 +228,8 @@ mod tests {
         assert_eq!(e, Some(Incoming::Position(Position { position_ms: 45000, timestamp_ms: 1000, speed: 1.0 })));
         let e = parse(r#"{"type":"options_changed","options":{"shuffle":true,"repeat":"track"}}"#);
         assert_eq!(e, Some(Incoming::OptionsChanged(Options { shuffle: true, repeat: Repeat::Track })));
-        let q = format!(r#"{{"type":"queue_changed","previous":[],"upcoming":[{{"uid":"u","source":"queue","item":{}}}]}}"#, sample::track_json(2, "B", "C", "D"));
+        let q =
+            format!(r#"{{"type":"queue_changed","previous":[],"upcoming":[{{"uid":"u","source":"queue","item":{}}}]}}"#, sample::track_json(2, "B", "C", "D"));
         assert!(matches!(parse(&q), Some(Incoming::Queue(t)) if t.len() == 1 && t[0].title == "B"));
         let s = format!(
             r#"{{"type":"playback_state","status":"paused","item":{},"context":{{"uri":"spotify:playlist:p","entity_type":"playlist","decorations":{{"identity":{{"name":"Chill"}}}}}},"position":{{"position_ms":5,"timestamp_ms":1,"speed":1.0}},"volume":65,"is_active":true,"options":{{"shuffle":false,"repeat":"context"}}}}"#,

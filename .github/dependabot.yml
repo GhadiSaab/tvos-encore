@@ -1,0 +1,19 @@
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    # Pinned to what TV OS's SDK uses, bumped by hand with the SDK's rev:
+    # slint, and fontique, which must be the version slint uses for
+    # fontconfig-dlopen to apply (else the program links fontconfig).
+    ignore:
+      - dependency-name: slint
+      - dependency-name: fontique
+    groups:
+      cargo:
+        patterns: ["*"]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly

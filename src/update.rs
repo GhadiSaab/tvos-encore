@@ -183,10 +183,7 @@ pub fn is_x86_64_elf(b: &[u8]) -> bool {
 
 /// GET the archive, unless `etag` is still current; `progress(bytes, total)`.
 pub fn download(etag: Option<&str>, mut progress: impl FnMut(u64, Option<u64>)) -> Result<Fetch, String> {
-    let agent = ureq::AgentBuilder::new()
-        .timeout_connect(std::time::Duration::from_secs(10))
-        .timeout_read(std::time::Duration::from_secs(30))
-        .build();
+    let agent = ureq::AgentBuilder::new().timeout_connect(std::time::Duration::from_secs(10)).timeout_read(std::time::Duration::from_secs(30)).build();
     let mut req = agent.get(URL);
     if let Some(e) = etag {
         req = req.set("If-None-Match", e);
@@ -250,7 +247,7 @@ pub mod tests {
 
     /// A made-up archive: an ELF header that is no program at all.
     pub fn archive(elf: bool) -> Vec<u8> {
-        let mut bin = vec![0u8; 128];
+        let mut bin = [0u8; 128];
         if elf {
             bin[..4].copy_from_slice(b"\x7fELF");
             bin[4] = 2;

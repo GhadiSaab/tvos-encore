@@ -176,9 +176,7 @@ impl Stream {
             write_index: self.write_index as i64,
             read_index: read as i64,
             configured_sink_usec: self.spec.bytes_to_usec(self.target as u64),
-            since_underrun: self.last_underflow.map_or(read as i64, |t| {
-                self.spec.usec_to_bytes(t.elapsed().as_micros() as u64) as i64
-            }),
+            since_underrun: self.last_underflow.map_or(read as i64, |t| self.spec.usec_to_bytes(t.elapsed().as_micros() as u64) as i64),
             ..Default::default()
         };
     }
@@ -336,10 +334,7 @@ pub unsafe extern "C" fn pa_stream_new_with_proplist(
         state_cb: (None, std::ptr::null_mut()),
         started_cb: (None, std::ptr::null_mut()),
         underflow_cb: (None, std::ptr::null_mut()),
-        out: Arc::new(Out {
-            q: Mutex::new(OutQ { msgs: VecDeque::new(), buffered: 0, sent: 0, gain: 1.0, closed: false, gen: 0 }),
-            cv: Condvar::new(),
-        }),
+        out: Arc::new(Out { q: Mutex::new(OutQ { msgs: VecDeque::new(), buffered: 0, sent: 0, gain: 1.0, closed: false, gen: 0 }), cv: Condvar::new() }),
         socket: None,
         ticker: None,
         target: spec.usec_to_bytes(DEFAULT_TARGET_USEC),
@@ -476,14 +471,7 @@ pub unsafe extern "C" fn pa_stream_writable_size(s: *mut Stream) -> usize {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn pa_stream_write(
-    s: *mut Stream,
-    data: *const c_void,
-    nbytes: usize,
-    free_cb: FreeCb,
-    _offset: i64,
-    _seek: c_int,
-) -> c_int {
+pub unsafe extern "C" fn pa_stream_write(s: *mut Stream, data: *const c_void, nbytes: usize, free_cb: FreeCb, _offset: i64, _seek: c_int) -> c_int {
     let st = &mut *s;
     if st.state != STREAM_READY || (data.is_null() && nbytes > 0) {
         (*st.ctx).errno = if st.state != STREAM_READY { PA_ERR_BADSTATE } else { PA_ERR_INVALID };

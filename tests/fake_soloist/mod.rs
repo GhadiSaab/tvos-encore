@@ -57,10 +57,7 @@ impl State {
     }
 
     fn queue(&self) -> Value {
-        let upcoming: Vec<Value> = self.tracks[self.current + 1..]
-            .iter()
-            .map(|t| json!({ "uid": t["uri"], "source": "context", "item": t }))
-            .collect();
+        let upcoming: Vec<Value> = self.tracks[self.current + 1..].iter().map(|t| json!({ "uid": t["uri"], "source": "context", "item": t })).collect();
         json!({ "type": "queue_changed", "previous": [], "upcoming": upcoming })
     }
 

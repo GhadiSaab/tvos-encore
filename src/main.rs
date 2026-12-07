@@ -273,7 +273,7 @@ impl Encore {
             self.say("Update TV OS to hear Encore", Tone::Error);
         }
         if self.key.is_none() {
-            self.to_setup();
+            self.go_setup();
         }
         if tvos_app::headless() {
             // Never Spotify's network nor a real Soloist: demo steps.
@@ -299,7 +299,7 @@ impl Encore {
         self.message = Some((text.into(), tone));
     }
 
-    fn to_setup(&mut self) {
+    fn go_setup(&mut self) {
         self.phase = Phase::Setup;
         if self.setup.is_some() || tvos_app::headless() {
             return;
@@ -323,9 +323,7 @@ impl Encore {
         // 480 logical pixels, a whole number of physical pixels per module.
         let modules = qrcode::QrCode::new(url.as_bytes()).map_or(41, |c| c.width() as u32) + 8;
         let px = ((480.0 * scale) as u32 / modules).max(1);
-        self.qr = setup::qr(&url, px).map(|(rgb, side)| {
-            slint::Image::from_rgb8(slint::SharedPixelBuffer::clone_from_slice(&rgb, side, side))
-        });
+        self.qr = setup::qr(&url, px).map(|(rgb, side)| slint::Image::from_rgb8(slint::SharedPixelBuffer::clone_from_slice(&rgb, side, side)));
         self.setup_url = url;
     }
 
@@ -455,7 +453,7 @@ impl Encore {
             return;
         }
         match ev {
-            ws::WsEvent::Message(m) => self.apply(m),
+            ws::WsEvent::Message(m) => self.apply(*m),
             ws::WsEvent::Closed(why) => {
                 log::warn!("Soloist's connection: {why}");
                 self.link = Link::None;
@@ -488,7 +486,7 @@ impl Encore {
                 let _ = std::fs::remove_file(self.data.join("key"));
                 self.key = None;
                 self.say("Spotify refused the key: scan the code to enter another", Tone::Error);
-                self.to_setup();
+                self.go_setup();
             }
             daemon::Exit::Failed(why) => {
                 log::warn!("{why}");
@@ -556,11 +554,7 @@ impl Encore {
             Incoming::PlaybackChanged(s) => {
                 // Where it is, frozen at the change and moving again from now.
                 let now = self.now_ms();
-                self.position = Position {
-                    position_ms: self.position.at(now, self.status == Status::Playing),
-                    timestamp_ms: now,
-                    speed: self.position.speed,
-                };
+                self.position = Position { position_ms: self.position.at(now, self.status == Status::Playing), timestamp_ms: now, speed: self.position.speed };
                 self.status = s;
             }
             Incoming::DeviceChanged { is_active } => {
@@ -873,10 +867,13 @@ impl Encore {
             self.thumbs.insert(u.clone(), slint::Image::default());
         }
         let make = move || -> Vec<(String, Option<art::Pixels>)> {
-            missing.into_iter().map(|u| {
-                let px = art::load(&u).ok().map(|i| art::buffer(&art::square(&i, art::THUMB)));
-                (u, px)
-            }).collect()
+            missing
+                .into_iter()
+                .map(|u| {
+                    let px = art::load(&u).ok().map(|i| art::buffer(&art::square(&i, art::THUMB)));
+                    (u, px)
+                })
+                .collect()
         };
         let done = |s: &mut Encore, made: Vec<(String, Option<art::Pixels>)>| {
             for (u, px) in made {
@@ -909,13 +906,7 @@ impl Encore {
     fn remember(&mut self) {
         let Some(t) = self.track.clone().filter(|_| self.active) else { return };
         let r = match self.context.clone().filter(|c| !c.name.is_empty() && c.kind != "track") {
-            Some(c) => recent::Recent {
-                uri: c.uri,
-                title: c.name,
-                subtitle: capitalised(&c.kind),
-                cover: t.thumb.clone(),
-                card: None,
-            },
+            Some(c) => recent::Recent { uri: c.uri, title: c.name, subtitle: capitalised(&c.kind), cover: t.thumb.clone(), card: None },
             None => recent::Recent { uri: t.uri.clone(), title: t.title.clone(), subtitle: t.artists.clone(), cover: t.thumb.clone(), card: None },
         };
         let (uri, cover, had_card) = (r.uri.clone(), r.cover.clone(), r.card.is_some());
@@ -991,11 +982,14 @@ impl Encore {
         ui.set_track_title(t.title.as_str().into());
         ui.set_artist(t.artists.as_str().into());
         let ctx = self.context.as_ref().map(|c| c.name.as_str()).filter(|n| !n.is_empty() && *n != t.album);
-        ui.set_album_line(match ctx {
-            Some(c) if !t.album.is_empty() => format!("{} · {c}", t.album),
-            Some(c) => c.to_string(),
-            None => t.album.clone(),
-        }.into());
+        ui.set_album_line(
+            match ctx {
+                Some(c) if !t.album.is_empty() => format!("{} · {c}", t.album),
+                Some(c) => c.to_string(),
+                None => t.album.clone(),
+            }
+            .into(),
+        );
         ui.set_explicit(t.explicit);
         let pos = self.scrub.unwrap_or_else(|| self.position_ms());
         ui.set_scrubbing(self.scrub.is_some());

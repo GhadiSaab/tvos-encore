@@ -168,6 +168,6 @@ fn a_recent_card_plays_it_again() {
     let fake = fake_soloist::start(true);
     render("replay", &format!("open:encore://play/spotify:album:a2 fake:{}", fake.port));
     let names = fake.names();
-    let play = fake.commands.lock().unwrap().iter().find(|c| c["command"] == "play").cloned().expect(&format!("{names:?}"));
+    let play = fake.commands.lock().unwrap().iter().find(|c| c["command"] == "play").cloned().unwrap_or_else(|| panic!("{names:?}"));
     assert_eq!(play["uri"], "spotify:album:a2");
 }

@@ -152,13 +152,7 @@ fn soloists_call_sequence_plays_through_the_socket() {
         pa_stream_set_state_callback(s, Some(stream_state), ml as *mut c_void);
         pa_stream_set_started_callback(s, Some(started), ml as *mut c_void);
         pa_stream_set_underflow_callback(s, Some(underflow), ml as *mut c_void);
-        let attr = BufferAttr {
-            maxlength: u32::MAX,
-            tlength: pa_usec_to_bytes(500_000, &spec) as u32,
-            prebuf: u32::MAX,
-            minreq: u32::MAX,
-            fragsize: u32::MAX,
-        };
+        let attr = BufferAttr { maxlength: u32::MAX, tlength: pa_usec_to_bytes(500_000, &spec) as u32, prebuf: u32::MAX, minreq: u32::MAX, fragsize: u32::MAX };
         assert_eq!(pa_stream_connect_playback(s, std::ptr::null(), &attr, 0, std::ptr::null(), std::ptr::null_mut()), 0);
         assert_eq!(pa_stream_get_state(s), STREAM_CREATING);
         wait_for(ml, "stream ready", || pa_stream_get_state(s) == STREAM_READY);

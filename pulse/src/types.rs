@@ -164,8 +164,7 @@ pub struct MainloopApi {
 pub type ContextNotifyCb = Option<unsafe extern "C" fn(c: *mut c_void, userdata: *mut c_void)>;
 pub type ContextSuccessCb = Option<unsafe extern "C" fn(c: *mut c_void, success: c_int, userdata: *mut c_void)>;
 pub type ContextSubscribeCb = Option<unsafe extern "C" fn(c: *mut c_void, t: c_int, idx: u32, userdata: *mut c_void)>;
-pub type SinkInputInfoCb =
-    Option<unsafe extern "C" fn(c: *mut c_void, i: *const SinkInputInfo, eol: c_int, userdata: *mut c_void)>;
+pub type SinkInputInfoCb = Option<unsafe extern "C" fn(c: *mut c_void, i: *const SinkInputInfo, eol: c_int, userdata: *mut c_void)>;
 pub type StreamNotifyCb = Option<unsafe extern "C" fn(s: *mut c_void, userdata: *mut c_void)>;
 pub type StreamSuccessCb = Option<unsafe extern "C" fn(s: *mut c_void, success: c_int, userdata: *mut c_void)>;
 pub type FreeCb = Option<unsafe extern "C" fn(p: *mut c_void)>;

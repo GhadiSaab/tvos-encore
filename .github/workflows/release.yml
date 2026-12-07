@@ -1,0 +1,53 @@
+# On a tag vX.Y.Z: check that Cargo.toml and app.toml say X.Y.Z, build the
+# package TV OS's App Store installs, and publish it with its SHA-256 and
+# tvos-package.toml (how the App Store finds it) as a GitHub release whose
+# notes are the tag's section of CHANGELOG.md.
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: TV OS next to it (the SDK with the audio stream, see Cargo.toml's [patch])
+        run: git clone --depth 1 --branch "$TVOS_REF" "https://github.com/$TVOS_REPO" ../tvos
+        env:
+          TVOS_REPO: ${{ vars.TVOS_REPO || 'DimMarr/tvos' }}
+          TVOS_REF: ${{ vars.TVOS_REF || 'main' }}
+      - name: The tag matches the version
+        run: tools/version.sh "$GITHUB_REF_NAME"
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Test
+        run: cargo test --locked --workspace
+      - name: Package
+        run: tools/package.sh x86_64-unknown-linux-gnu
+      - name: Release notes from CHANGELOG.md
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk -v v="$version" '
+            /^## \[/ { if (found) exit; if (index($0, "[" v "]")) { found = 1; next } }
+            /^\[[^]]+\]: / { if (found) exit }
+            found { print }
+          ' CHANGELOG.md > notes.md
+          [ -s notes.md ] || { echo "CHANGELOG.md has no section for $version" >&2; exit 1; }
+          {
+            echo
+            echo "### Install"
+            echo
+            echo "From TV OS: **App Store** > Encore > Install."
+            echo
+            echo "By hand: unpack the archive into \`/data/apps/dev.ghadisaab.encore/\` on the box's data partition and restart it."
+            echo
+            echo "SHA-256: \`$(cut -d' ' -f1 dist/*.tar.gz.sha256)\`"
+          } >> notes.md
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --title "Encore $GITHUB_REF_NAME" --notes-file notes.md --verify-tag

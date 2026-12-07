@@ -95,9 +95,8 @@ impl Daemon {
         let log = std::fs::File::create(&paths.log).ok().map(std::sync::Mutex::new);
         let log = std::sync::Arc::new(log);
         let on_line = std::sync::Arc::new(on_line);
-        for out in [child.stdout.take().map(|o| Box::new(o) as Box<dyn std::io::Read + Send>), child.stderr.take().map(|o| Box::new(o) as _)]
-            .into_iter()
-            .flatten()
+        for out in
+            [child.stdout.take().map(|o| Box::new(o) as Box<dyn std::io::Read + Send>), child.stderr.take().map(|o| Box::new(o) as _)].into_iter().flatten()
         {
             let (log, on_line) = (log.clone(), on_line.clone());
             std::thread::spawn(move || {
