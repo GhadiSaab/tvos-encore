@@ -444,20 +444,20 @@ fn status_words(s: &Status) -> (&'static str, String, bool, &'static str) {
     }
 }
 
-/// A QR code as a picture: dark modules on white, drawn pixelated.
+/// A QR code as a picture, drawn at the size it shows (460 px) so the
+/// renderer never scales it: dark modules on white.
 fn qr_image(url: &str) -> Option<slint::Image> {
     if url.is_empty() {
         return None;
     }
     let (n, modules) = tvos_encore::setup::qr(url)?;
-    const SCALE: usize = 8;
-    let side = n * SCALE;
-    let mut buf = SharedPixelBuffer::<Rgb8Pixel>::new(side as u32, side as u32);
+    const SIDE: usize = 460;
+    let mut buf = SharedPixelBuffer::<Rgb8Pixel>::new(SIDE as u32, SIDE as u32);
     let px = buf.make_mut_slice();
-    for y in 0..side {
-        for x in 0..side {
-            let v = if modules[(y / SCALE) * n + x / SCALE] { 0 } else { 255 };
-            px[y * side + x] = Rgb8Pixel { r: v, g: v, b: v };
+    for y in 0..SIDE {
+        for x in 0..SIDE {
+            let v = if modules[(y * n / SIDE) * n + x * n / SIDE] { 0 } else { 255 };
+            px[y * SIDE + x] = Rgb8Pixel { r: v, g: v, b: v };
         }
     }
     Some(slint::Image::from_rgb8(buf))

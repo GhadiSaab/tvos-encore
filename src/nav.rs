@@ -463,6 +463,7 @@ impl Encore {
 
     fn bar_action(&mut self, a: Action) {
         let last = if self.playback.has_track() { NOW_PLAYING } else { Tab::Settings as usize };
+        self.bar_focus = self.bar_focus.min(last);
         match a {
             Action::Left => self.bar_focus = self.bar_focus.saturating_sub(1),
             Action::Right => self.bar_focus = (self.bar_focus + 1).min(last),
