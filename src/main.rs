@@ -247,11 +247,13 @@ impl Encore {
         if self.page.is_some() || tvos_app::headless() {
             return;
         }
+        self.url.clear();
         match setup::Page::serve(&self.device_name, |key| post(move |e| e.key(key))) {
-            Ok(p) => {
+            Ok(Some(p)) => {
                 self.url = p.url().to_string();
                 self.page = Some(p);
             }
+            Ok(None) => {}
             Err(err) => log::error!("encore: the setup page: {err}"),
         }
     }
@@ -621,6 +623,9 @@ fn status_words(s: &Status) -> (&'static str, String, bool, &'static str) {
 /// The setup page's address as a picture: dark modules on white, a module
 /// a few pixels wide, drawn pixelated.
 fn qr_image(url: &str) -> Option<slint::Image> {
+    if url.is_empty() {
+        return None;
+    }
     let (n, modules) = setup::qr(url)?;
     const SCALE: usize = 8;
     let side = n * SCALE;

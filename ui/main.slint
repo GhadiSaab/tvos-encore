@@ -158,7 +158,9 @@ export component EncoreWindow inherits Window {
             x: Theme.margin-x;
             y: 330px;
             width: 980px;
-            text: "1.  Scan the code with your phone.\n2.  On Spotify for Developers, a Premium account makes a Soloist key: paste it on that page.\n3.  Then anyone at home picks “" + root.device-name + "” in the Spotify app, Free or Premium.";
+            text: root.url != "" ?
+                "1.  Scan the code with your phone.\n2.  On Spotify for Developers, a Premium account makes a Soloist key: paste it on that page.\n3.  Then anyone at home picks “" + root.device-name + "” in the Spotify app, Free or Premium." :
+                "Phone setup needs a reachable address on your home network. You can enter a Soloist key from Spotify for Developers using the remote.";
         }
         ListRow {
             x: Theme.margin-x;
@@ -168,7 +170,7 @@ export component EncoreWindow inherits Window {
             icon: Icons.keyboard;
             focused: root.focused-control == 0;
         }
-        Rectangle {
+        if root.url != "": Rectangle {
             x: 1260px;
             y: 220px;
             width: 520px;
@@ -184,7 +186,7 @@ export component EncoreWindow inherits Window {
                 image-rendering: pixelated;
             }
         }
-        Text {
+        if root.url != "": Text {
             x: 1260px;
             y: 764px;
             width: 520px;

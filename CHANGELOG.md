@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1] - 2026-12-07
+
+- The App Store can install Encore through its stable release.
+- QEMU setup advertises the host's forwarded LAN address in the QR.
+- If phone setup has no reachable IPv4 address, use the remote to enter
+  the key.
+
 ## [0.1.0] - 2026-12-07
 
 ### Added
@@ -16,4 +23,5 @@
   two weeks before a build stops working if it can't update.
 - Settings: the name phones show, a new key, forgetting the account.
 
+[0.1.1]: https://github.com/GhadiSaab/tvos-encore/releases/tag/v0.1.1
 [0.1.0]: https://github.com/GhadiSaab/tvos-encore/releases/tag/v0.1.0

@@ -3,8 +3,8 @@
 //! (shown as a QR code on the TV). The key typed there comes back to the
 //! app; nothing else is served.
 
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener, TcpStream, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -17,30 +17,65 @@ pub struct Page {
 
 /// This box's address on the home network: the interface the default
 /// route leaves from (no packet is sent).
-pub fn lan_ip() -> Option<IpAddr> {
+fn lan_ip() -> Option<Ipv4Addr> {
     let s = UdpSocket::bind("0.0.0.0:0").ok()?;
     s.connect("192.0.2.1:9").ok()?;
-    let ip = s.local_addr().ok()?.ip();
-    (!ip.is_unspecified()).then_some(ip)
+    match s.local_addr().ok()? {
+        SocketAddr::V4(addr) => Some(*addr.ip()),
+        SocketAddr::V6(_) => None,
+    }
 }
 
-/// A token nobody guesses.
-pub fn token() -> String {
-    let mut b = [0u8; 12];
-    if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
-        let _ = f.read_exact(&mut b);
+fn usable_ip(ip: Ipv4Addr) -> bool {
+    !ip.is_unspecified() && !ip.is_loopback() && !ip.is_multicast() && !ip.is_broadcast()
+}
+
+struct Endpoints {
+    bind: SocketAddrV4,
+    advertised: Option<SocketAddrV4>,
+}
+
+impl Endpoints {
+    fn new(local: Option<Ipv4Addr>, cmdline: &str) -> Option<Self> {
+        let local = local.filter(|ip| usable_ip(*ip))?;
+        let advertised = match cmdline.split_whitespace().find_map(|arg| arg.strip_prefix("tvos.encore-setup=")) {
+            None => None,
+            Some(value) => {
+                let addr: SocketAddrV4 = value.parse().ok()?;
+                if !usable_ip(*addr.ip()) || addr.port() == 0 {
+                    return None;
+                }
+                Some(addr)
+            }
+        };
+        let bind = SocketAddrV4::new(local, advertised.map_or(0, |addr| addr.port()));
+        Some(Self { bind, advertised })
     }
-    b.iter().map(|x| format!("{x:02x}")).collect()
+
+    fn url(&self, bound: SocketAddr, token: &str) -> String {
+        let address = self.advertised.map(SocketAddr::V4).unwrap_or(bound);
+        format!("http://{address}/{token}")
+    }
+}
+
+fn token() -> io::Result<String> {
+    let mut b = [0u8; 12];
+    std::fs::File::open("/dev/urandom")?.read_exact(&mut b)?;
+    Ok(b.iter().map(|x| format!("{x:02x}")).collect())
 }
 
 impl Page {
     /// Serve the page; `key` gets what is sent from it (on the page's thread).
-    pub fn serve(device: &str, key: impl Fn(String) + Send + 'static) -> std::io::Result<Page> {
-        let ip = lan_ip().unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST));
-        let listener = TcpListener::bind((IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0))?;
-        let port = listener.local_addr()?.port();
-        let token = token();
-        let url = format!("http://{ip}:{port}/{token}");
+    pub fn serve(device: &str, key: impl Fn(String) + Send + 'static) -> io::Result<Option<Page>> {
+        let cmdline = std::fs::read_to_string("/proc/cmdline").unwrap_or_default();
+        Endpoints::new(lan_ip(), &cmdline).map(|endpoints| Self::serve_at(endpoints, device, key)).transpose()
+    }
+
+    fn serve_at(endpoints: Endpoints, device: &str, key: impl Fn(String) + Send + 'static) -> io::Result<Page> {
+        let listener = TcpListener::bind(endpoints.bind)?;
+        let addr = listener.local_addr()?;
+        let token = token()?;
+        let url = endpoints.url(addr, &token);
         let stop = Arc::new(AtomicBool::new(false));
         let s = stop.clone();
         let device = device.to_string();
@@ -57,7 +92,7 @@ impl Page {
                 }
             }
         })?;
-        Ok(Page { url, stop, addr: SocketAddr::from((Ipv4Addr::LOCALHOST, port)) })
+        Ok(Page { url, stop, addr })
     }
 
     pub fn url(&self) -> &str {
@@ -210,7 +245,8 @@ mod tests {
     #[test]
     fn the_page_takes_a_key_with_its_token_only() {
         let (tx, rx) = std::sync::mpsc::channel();
-        let page = Page::serve("Living room", move |k| tx.send(k).unwrap()).unwrap();
+        let endpoints = Endpoints { bind: SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0), advertised: None };
+        let page = Page::serve_at(endpoints, "Living room", move |k| tx.send(k).unwrap()).unwrap();
         let (_, rest) = page.url().split_once("://").unwrap();
         let (host, token) = rest.split_once('/').unwrap();
         let port = host.rsplit_once(':').unwrap().1;
@@ -226,6 +262,31 @@ mod tests {
         assert!(ok.contains("has the key"), "{ok}");
         assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), "abcd-efgh-1234");
         assert!(rx.try_recv().is_err(), "only the good key came");
+    }
+
+    #[test]
+    fn a_tv_advertises_its_bound_lan_address() {
+        let endpoints = Endpoints::new(Some("192.168.1.20".parse().unwrap()), "quiet").unwrap();
+        assert_eq!(endpoints.bind.to_string(), "192.168.1.20:0");
+        assert_eq!(endpoints.url("192.168.1.20:41234".parse().unwrap(), "abc"), "http://192.168.1.20:41234/abc");
+    }
+
+    #[test]
+    fn qemu_listens_on_the_guest_but_advertises_the_forwarded_address() {
+        let guest = "10.0.2.15".parse().unwrap();
+        let endpoints = Endpoints::new(Some(guest), "quiet tvos.encore-setup=192.168.1.139:8765").unwrap();
+        assert_eq!(endpoints.bind.to_string(), "10.0.2.15:8765");
+        assert_eq!(endpoints.url(endpoints.bind.into(), "abc"), "http://192.168.1.139:8765/abc");
+    }
+
+    #[test]
+    fn no_qr_without_an_appropriate_address() {
+        assert!(Endpoints::new(None, "quiet").is_none());
+        assert!(Endpoints::new(Some(Ipv4Addr::LOCALHOST), "quiet").is_none());
+        let guest = Some("10.0.2.15".parse().unwrap());
+        for value in ["off", "127.0.0.1:8765", "0.0.0.0:8765", "192.168.1.139:0", "broken"] {
+            assert!(Endpoints::new(guest, &format!("tvos.encore-setup={value}")).is_none());
+        }
     }
 
     #[test]

@@ -28,6 +28,12 @@ Or choose **Type the key on the TV** and type it with the remote.
 Then open Spotify on any phone at home, tap the devices icon and pick the
 TV.
 
+On a physical TV OS device, the QR and Spotify Connect use the TV's LAN
+address. With QEMU user networking, launch TV OS with `./test-spotify.sh`
+from the TV OS repository. It forwards setup to the host LAN address and
+advertises the VM's Connect device there. Soloist appears in Spotify once
+Encore has a key and has started it.
+
 ![Setting up](docs/screenshots/setup.png)
 
 The key is kept in Encore's data on the TV, readable by Encore only, and

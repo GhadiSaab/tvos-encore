@@ -4,7 +4,7 @@
 # (decision 0034 there).
 id = "dev.ghadisaab.encore"
 name = "Encore"
-version = "0.1.0"
+version = "0.1.1"
 exec = "bin/tvos-encore"
 color = "#D9480F"
 mono = "En"
