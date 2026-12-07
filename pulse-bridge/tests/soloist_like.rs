@@ -67,6 +67,7 @@ fn soloist_plays_through_the_bridge() {
         assert_eq!(pa_threaded_mainloop_start(m), 0);
         pa_threaded_mainloop_lock(m);
         assert_eq!(pa_context_connect(c, std::ptr::null(), 0, std::ptr::null()), 0);
+        assert_eq!(pa_context_get_state(c), PA_CONTEXT_CONNECTING);
         loop {
             let s = pa_context_get_state(c);
             if s == PA_CONTEXT_READY {
@@ -81,6 +82,7 @@ fn soloist_plays_through_the_bridge() {
         assert!(!s.is_null());
         pa_stream_set_state_callback(s, Some(stream_signal), m as *mut c_void);
         assert_eq!(pa_stream_connect_playback(s, std::ptr::null(), std::ptr::null(), 0, std::ptr::null(), std::ptr::null_mut()), 0);
+        assert_eq!(pa_stream_get_state(s), PA_STREAM_CREATING);
         while pa_stream_get_state(s) != PA_STREAM_READY {
             assert_ne!(pa_stream_get_state(s), PA_STREAM_FAILED);
             pa_threaded_mainloop_wait(m);

@@ -416,11 +416,12 @@ pub unsafe extern "C" fn pa_context_connect(c: *mut pa_context, _server: *const 
     // connection.
     let reachable = socket_path().is_some_and(|p| UnixStream::connect(p).is_ok());
     let p = context_ref(c);
+    // Clients can check the state immediately while holding the main-loop lock.
+    context_set_state(p, PA_CONTEXT_CONNECTING);
     post(
         (*c).ml,
         Box::new(move || {
             let p = p;
-            context_set_state(p, PA_CONTEXT_CONNECTING);
             if reachable {
                 context_set_state(p, PA_CONTEXT_AUTHORIZING);
                 context_set_state(p, PA_CONTEXT_SETTING_NAME);
@@ -842,8 +843,10 @@ pub unsafe extern "C" fn pa_stream_connect_playback(
     let conn = socket_path().and_then(|p| UnixStream::connect(p).ok());
     let p = stream_ref(s);
     let ml = (*(*s).ctx).ml;
+    stream_set_state(p, PA_STREAM_CREATING);
     match conn {
         Some(sock) => {
+            eprintln!("Encore PulseAudio: sample format: {} (PulseAudio), {} Hz, {} channels", spec.format, spec.rate, spec.channels);
             // The sending thread holds a reference until it ends.
             let held = stream_ref(s);
             let ml = P(ml);
@@ -858,7 +861,6 @@ pub unsafe extern "C" fn pa_stream_connect_playback(
                 ml.0,
                 Box::new(move || {
                     let p = p;
-                    stream_set_state(p, PA_STREAM_CREATING);
                     stream_set_state(p, PA_STREAM_READY);
                     pa_stream_unref(p.0);
                 }),
@@ -870,7 +872,6 @@ pub unsafe extern "C" fn pa_stream_connect_playback(
                 ml,
                 Box::new(move || {
                     let p = p;
-                    stream_set_state(p, PA_STREAM_CREATING);
                     stream_set_state(p, PA_STREAM_FAILED);
                     pa_stream_unref(p.0);
                 }),
