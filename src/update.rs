@@ -7,7 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 pub const URL: &str = "https://soloist-builds.spotifycdn.com/soloist_release_x86_64.tar.gz";
 const DAY: u64 = 24 * 3600;
@@ -242,11 +242,6 @@ pub fn http_date(s: &str) -> Option<u64> {
 
 pub fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
-}
-
-/// Where licences of the build kept are, for Settings' About text.
-pub fn licences(store: &Store) -> Option<PathBuf> {
-    Some(store.current().join("THIRD_PARTY_LICENSES.txt")).filter(|p| Path::new(p).exists())
 }
 
 #[cfg(test)]

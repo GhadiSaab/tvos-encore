@@ -7,6 +7,8 @@
 //! (`App::audio_start`, docs/apps/audio.md): asked for on the UI thread,
 //! through `ui`, which answers with [`Bridge::started`] / [`Bridge::ended`].
 
+// Some of it is the library's side only.
+#[allow(dead_code)]
 #[path = "../pulse/src/wire.rs"]
 pub mod wire;
 
@@ -69,6 +71,7 @@ impl Bridge {
         Ok(b)
     }
 
+    #[cfg(test)]
     pub fn socket(&self) -> &Path {
         &self.socket
     }
