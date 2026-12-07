@@ -153,7 +153,7 @@ fn encore_runs_soloist_talks_to_it_and_plays_its_sound() {
     assert!(got.len() > 44 + 44_100, "heard {} bytes; calls {:?}", got.len(), calls.lock().unwrap());
     assert_eq!(&got[0..4], b"RIFF");
     assert_eq!(u32::from_le_bytes([got[24], got[25], got[26], got[27]]), 44_100);
-    let loudest = got[44..].chunks_exact(2).map(|s| i16::from_le_bytes([s[0], s[1]]).unsigned_abs()).max().unwrap();
+    let loudest = got[44..].as_chunks::<2>().0.iter().map(|s| i16::from_le_bytes(*s).unsigned_abs()).max().unwrap();
     assert!((15_000..=17_000).contains(&loudest), "a 0.5 tone peaks near 16384: {loudest}");
     assert_eq!(calls.lock().unwrap().first().map(String::as_str), Some("start 44100 2"));
 
