@@ -62,7 +62,7 @@ fn serve(conn: std::net::TcpStream, name: &str) {
                "position": {"position_ms": 1000, "timestamp_ms": 0, "speed": 1.0}, "volume": 50, "is_active": true,
                "options": {"shuffle": false, "repeat": "off", "playback_speed": 1.0, "modes": {}}, "available_actions": {}})
     };
-    let mut send = |ws: &mut tungstenite::WebSocket<_>, v: Value| ws.send(Message::text(v.to_string())).is_ok();
+    let send = |ws: &mut tungstenite::WebSocket<_>, v: Value| ws.send(Message::text(v.to_string())).is_ok();
     send(&mut ws, json!({"type": "auth_state", "logged_in": true, "is_active": true, "device_name": name}));
     send(&mut ws, state(status, n));
     while let Ok(m) = ws.read() {

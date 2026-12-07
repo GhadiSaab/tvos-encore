@@ -1,0 +1,506 @@
+// Encore's window: setting up, Soloist's state, what plays, settings. One
+// screen at a time (`place`), on the design system's ground.
+
+import { Theme, Icons } from "@tvos/theme.slint";
+import { Icon, IconButton, ListRow, Hint } from "@tvos/components.slint";
+import { SettingRow } from "@tvos/types.slint";
+
+export { SettingRow, Icons }
+
+export struct QueueRow {
+    title: string,
+    by: string,
+}
+
+// Encore's own icons, drawn like the design system's (24×24, stroked).
+export global Glyphs {
+    out property <string> prev: "M19 20L9 12l10-8zM5 19V5";
+    out property <string> next: "M5 4l10 8-10 8zM19 5v14";
+    out property <string> shuffle: "M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5";
+    out property <string> repeat: "M17 1l4 4-4 4M3 11V9a4 4 0 0 1 4-4h14M7 23l-4-4 4-4M21 13v2a4 4 0 0 1-4 4H3";
+}
+
+component Heading inherits Text {
+    color: Theme.text;
+    font-family: Theme.display-font;
+    font-size: 64px;
+    font-weight: 600;
+    wrap: word-wrap;
+}
+
+component Body inherits Text {
+    color: Theme.text-2;
+    font-family: Theme.ui-font;
+    font-size: 30px;
+    wrap: word-wrap;
+}
+
+// A control under the progress bar; a dot under it when it is on.
+component Control {
+    in property <string> icon;
+    in property <bool> focused;
+    in property <bool> on: true;
+    in property <bool> toggle;
+    in property <bool> big;
+    in property <string> badge;
+    width: root.big ? 96px : 72px;
+    height: self.width + 18px;
+    IconButton {
+        y: 0;
+        size: root.width;
+        icon: root.icon;
+        focused: root.focused;
+        color: root.on ? Theme.text : Theme.text-2;
+    }
+    if root.badge != "": Text {
+        x: root.width - 22px;
+        y: 2px;
+        text: root.badge;
+        font-size: 18px;
+        font-weight: 700;
+        color: root.focused ? Theme.ground : Theme.text;
+    }
+    Rectangle {
+        y: root.width + 8px;
+        x: (root.width - 8px) / 2;
+        width: 8px;
+        height: 8px;
+        border-radius: 4px;
+        background: root.toggle && root.on ? #D9480F : transparent;
+    }
+}
+
+export component EncoreWindow inherits Window {
+    preferred-width: 1920px;
+    preferred-height: 1080px;
+    background: Theme.ground;
+    default-font-family: Theme.ui-font;
+
+    in property <bool> reduce-motion;
+    in property <int> place; // 0 setup, 1 status, 2 waiting, 3 playing, 4 settings
+    in property <string> device-name;
+    in property <int> focused-control;
+
+    // Setting up.
+    in property <image> qr;
+    in property <string> url;
+
+    // Soloist's state.
+    in property <string> status-title;
+    in property <string> status-text;
+    in property <bool> busy;
+    in property <string> action; // a button, if any
+
+    // What plays.
+    in property <bool> has-cover;
+    in property <image> cover;
+    in property <string> track-title;
+    in property <string> by;
+    in property <string> album;
+    in property <string> from;
+    in property <bool> explicit;
+    in property <bool> playing;
+    in property <float> progress;
+    in property <string> elapsed;
+    in property <string> total;
+    in property <bool> shuffle;
+    in property <int> repeat; // 0 off, 1 the context, 2 the track
+    in property <[QueueRow]> queue;
+    in property <string> warning;
+
+    // Settings.
+    in property <[SettingRow]> rows;
+    in property <string> about;
+
+    init => {
+        Theme.reduce-motion = root.reduce-motion;
+    }
+    changed reduce-motion => {
+        Theme.reduce-motion = root.reduce-motion;
+    }
+
+    // The app's name, top left, on every screen.
+    HorizontalLayout {
+        x: Theme.margin-x;
+        y: Theme.margin-y;
+        height: 48px;
+        spacing: 16px;
+        Rectangle {
+            width: 40px;
+            height: 40px;
+            y: 4px;
+            border-radius: 10px;
+            background: #D9480F;
+            Icon {
+                data: Icons.music;
+                size: 24px;
+                color: white;
+            }
+        }
+        Text {
+            text: "Encore";
+            color: Theme.text;
+            font-family: Theme.display-font;
+            font-size: 34px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+
+    if root.place == 0: Rectangle {
+        Heading {
+            x: Theme.margin-x;
+            y: 220px;
+            width: 980px;
+            text: "Spotify on this TV";
+        }
+        Body {
+            x: Theme.margin-x;
+            y: 330px;
+            width: 980px;
+            text: "1.  Scan the code with your phone.\n2.  On Spotify for Developers, a Premium account makes a Soloist key: paste it on that page.\n3.  Then anyone at home picks “" + root.device-name + "” in the Spotify app, Free or Premium.";
+        }
+        ListRow {
+            x: Theme.margin-x;
+            y: 640px;
+            width: 720px;
+            label: "Type the key on the TV";
+            icon: Icons.keyboard;
+            focused: root.focused-control == 0;
+        }
+        Rectangle {
+            x: 1260px;
+            y: 220px;
+            width: 520px;
+            height: 520px;
+            border-radius: Theme.radius-panel;
+            background: white;
+            Image {
+                x: 30px;
+                y: 30px;
+                width: 460px;
+                height: 460px;
+                source: root.qr;
+                image-rendering: pixelated;
+            }
+        }
+        Text {
+            x: 1260px;
+            y: 764px;
+            width: 520px;
+            text: root.url;
+            color: Theme.text-3;
+            font-size: 22px;
+            wrap: char-wrap;
+            horizontal-alignment: center;
+        }
+    }
+
+    if root.place == 1: Rectangle {
+        Heading {
+            x: Theme.margin-x;
+            y: 360px;
+            width: 1300px;
+            text: root.status-title;
+        }
+        Body {
+            x: Theme.margin-x;
+            y: 470px;
+            width: 1100px;
+            text: root.status-text;
+        }
+        if root.busy: Rectangle {
+            x: Theme.margin-x;
+            y: 600px;
+            width: 480px;
+            height: 8px;
+            border-radius: 4px;
+            background: Theme.surface-3;
+            Rectangle {
+                x: 0;
+                width: parent.width * 0.35;
+                height: parent.height;
+                border-radius: 4px;
+                background: Theme.text;
+            }
+        }
+        if root.action != "": ListRow {
+            x: Theme.margin-x;
+            y: 620px;
+            width: 640px;
+            label: root.action;
+            icon: Icons.restart;
+            focused: root.focused-control == 0;
+        }
+    }
+
+    if root.place == 2: Rectangle {
+        Icon {
+            x: Theme.margin-x;
+            y: 300px;
+            data: Icons.phone;
+            size: 96px;
+            color: #D9480F;
+        }
+        Heading {
+            x: Theme.margin-x;
+            y: 430px;
+            width: 1400px;
+            text: "Play from your phone";
+        }
+        Body {
+            x: Theme.margin-x;
+            y: 540px;
+            width: 1200px;
+            text: "Open Spotify, tap the devices icon and pick “" + root.device-name + "”. The music plays here while Encore is open.";
+        }
+        ListRow {
+            x: Theme.margin-x;
+            y: 700px;
+            width: 480px;
+            label: "Settings";
+            icon: Icons.gear;
+            focused: root.focused-control == 0;
+        }
+    }
+
+    if root.place == 3: Rectangle {
+        // The cover, or its place.
+        Rectangle {
+            x: Theme.margin-x;
+            y: 200px;
+            width: 600px;
+            height: 600px;
+            border-radius: Theme.radius-tile;
+            background: Theme.surface-2;
+            clip: true;
+            if root.has-cover: Image {
+                width: parent.width;
+                height: parent.height;
+                source: root.cover;
+                image-fit: ImageFit.cover;
+            }
+            if !root.has-cover: Icon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                data: Icons.music;
+                size: 160px;
+                color: Theme.text-3;
+            }
+        }
+        VerticalLayout {
+            x: 776px;
+            y: 220px;
+            width: root.queue.length > 0 ? 600px : 1048px;
+            height: 380px;
+            spacing: 12px;
+            alignment: end;
+            Text {
+                text: root.from;
+                color: Theme.text-3;
+                font-size: 24px;
+                font-weight: 600;
+                letter-spacing: 1px;
+            }
+            Heading {
+                text: root.track-title;
+                font-size: root.track-title.character-count > 28 ? 52px : 64px;
+                max-height: 160px;
+                overflow: elide;
+            }
+            HorizontalLayout {
+                spacing: 12px;
+                alignment: start;
+                if root.explicit: Rectangle {
+                    width: 30px;
+                    height: 30px;
+                    y: 6px;
+                    border-radius: 6px;
+                    background: Theme.text-3;
+                    Text {
+                        text: "E";
+                        color: Theme.ground;
+                        font-size: 20px;
+                        font-weight: 700;
+                    }
+                }
+                Text {
+                    text: root.by;
+                    color: Theme.text-2;
+                    font-size: 34px;
+                    overflow: elide;
+                }
+            }
+            Text {
+                text: root.album;
+                color: Theme.text-3;
+                font-size: 26px;
+                overflow: elide;
+            }
+        }
+        // Where it is.
+        Rectangle {
+            x: 776px;
+            y: 640px;
+            width: 1048px;
+            height: 8px;
+            border-radius: 4px;
+            background: Theme.surface-3;
+            Rectangle {
+                x: 0;
+                width: parent.width * clamp(root.progress, 0, 1);
+                height: parent.height;
+                border-radius: 4px;
+                background: Theme.text;
+            }
+        }
+        Text {
+            x: 776px;
+            y: 662px;
+            text: root.elapsed;
+            color: Theme.text-2;
+            font-size: 22px;
+        }
+        Text {
+            x: 776px + 1048px - self.width;
+            y: 662px;
+            text: root.total;
+            color: Theme.text-2;
+            font-size: 22px;
+        }
+        HorizontalLayout {
+            x: 776px;
+            y: 720px;
+            spacing: 32px;
+            alignment: start;
+            Control {
+                y: 12px;
+                icon: Glyphs.shuffle;
+                toggle: true;
+                on: root.shuffle;
+                focused: root.focused-control == 0;
+            }
+            Control {
+                y: 12px;
+                icon: Glyphs.prev;
+                focused: root.focused-control == 1;
+            }
+            Control {
+                icon: root.playing ? Icons.pause : Icons.play;
+                big: true;
+                focused: root.focused-control == 2;
+            }
+            Control {
+                y: 12px;
+                icon: Glyphs.next;
+                focused: root.focused-control == 3;
+            }
+            Control {
+                y: 12px;
+                icon: Glyphs.repeat;
+                toggle: true;
+                on: root.repeat > 0;
+                badge: root.repeat == 2 ? "1" : "";
+                focused: root.focused-control == 4;
+            }
+            Control {
+                y: 12px;
+                icon: Icons.gear;
+                focused: root.focused-control == 5;
+            }
+        }
+        if root.queue.length > 0: VerticalLayout {
+            x: 1424px;
+            y: 220px;
+            width: 400px;
+            spacing: 18px;
+            alignment: start;
+            Text {
+                text: "Up next";
+                color: Theme.text-3;
+                font-size: 24px;
+                font-weight: 600;
+            }
+            for q in root.queue: VerticalLayout {
+                spacing: 2px;
+                Text {
+                    text: q.title;
+                    color: Theme.text;
+                    font-size: 26px;
+                    overflow: elide;
+                }
+                Text {
+                    text: q.by;
+                    color: Theme.text-3;
+                    font-size: 22px;
+                    overflow: elide;
+                }
+            }
+        }
+        if root.warning != "": HorizontalLayout {
+            x: Theme.margin-x;
+            y: 960px;
+            spacing: 14px;
+            Icon {
+                data: Icons.alert;
+                color: Theme.warning;
+            }
+            Text {
+                text: root.warning;
+                color: Theme.warning;
+                font-size: 24px;
+                vertical-alignment: center;
+            }
+        }
+    }
+
+    if root.place == 4: Rectangle {
+        Heading {
+            x: Theme.margin-x;
+            y: 160px;
+            text: "Settings";
+            font-size: 52px;
+        }
+        VerticalLayout {
+            x: Theme.margin-x;
+            y: 260px;
+            width: 960px;
+            spacing: 16px;
+            alignment: start;
+            for r[i] in root.rows: ListRow {
+                label: r.label;
+                value: r.value;
+                description: r.description;
+                icon: r.icon;
+                kind: r.kind;
+                tone: r.tone;
+                focused: root.focused-control == i;
+            }
+        }
+        Body {
+            x: 1200px;
+            y: 270px;
+            width: 620px;
+            font-size: 24px;
+            text: root.about;
+        }
+    }
+
+    // What the keys do, bottom right.
+    HorizontalLayout {
+        x: root.width - Theme.margin-x - 640px;
+        y: root.height - Theme.margin-y - 36px;
+        width: 640px;
+        height: 36px;
+        spacing: 32px;
+        alignment: end;
+        if root.place == 3: Hint {
+            icon: Icons.play;
+            label: "Play or pause";
+        }
+        Hint {
+            key: "Back";
+            label: root.place == 4 ? "Done" : "Leave";
+        }
+    }
+}
