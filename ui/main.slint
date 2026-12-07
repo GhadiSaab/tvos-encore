@@ -12,6 +12,17 @@ export struct QueueRow {
     by: string,
 }
 
+export struct MusicCard {
+    uri: string,
+    title: string,
+    subtitle: string,
+    kind: string,
+    mono: string,
+    color: color,
+    has-picture: bool,
+    picture: image,
+}
+
 // Encore's own icons, drawn like the design system's (24×24, stroked).
 export global Glyphs {
     out property <string> prev: "M19 20L9 12l10-8zM5 19V5";
@@ -33,6 +44,94 @@ component Body inherits Text {
     font-family: Theme.ui-font;
     font-size: 30px;
     wrap: word-wrap;
+}
+
+component NavButton {
+    in property <string> label;
+    in property <string> icon;
+    in property <bool> focused;
+    width: 190px;
+    height: 58px;
+    Rectangle {
+        border-radius: 29px;
+        background: root.focused ? Theme.focus : Theme.surface-2;
+    }
+    HorizontalLayout {
+        alignment: center;
+        spacing: 10px;
+        Icon {
+            data: root.icon;
+            size: 24px;
+            color: root.focused ? Theme.ground : Theme.text-2;
+        }
+        Text {
+            text: root.label;
+            color: root.focused ? Theme.ground : Theme.text;
+            font-size: 22px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+}
+
+component MusicTile {
+    in property <MusicCard> item;
+    in property <bool> focused;
+    width: 360px;
+    height: 450px;
+    property <float> scale: root.focused ? 1.04 : 1.0;
+    animate scale { duration: Theme.focus-move; easing: Theme.ease; }
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: 360px;
+        height: 360px;
+        transform-scale-x: root.scale;
+        transform-scale-y: root.scale;
+        border-radius: Theme.radius-tile;
+        background: root.item.color;
+        clip: true;
+        if root.item.has-picture: Image {
+            width: 100%;
+            height: 100%;
+            source: root.item.picture;
+            image-fit: ImageFit.cover;
+        }
+        if !root.item.has-picture: Text {
+            text: root.item.mono;
+            color: white;
+            font-family: Theme.display-font;
+            font-size: 112px;
+            font-weight: 700;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        Rectangle {
+            width: 100%;
+            height: 100%;
+            border-width: root.focused ? 6px : 0px;
+            border-color: Theme.focus;
+            border-radius: Theme.radius-tile;
+            background: transparent;
+        }
+    }
+    Text {
+        y: 382px;
+        width: 360px;
+        text: root.item.title;
+        color: Theme.text;
+        font-size: 26px;
+        font-weight: 600;
+        overflow: elide;
+    }
+    Text {
+        y: 416px;
+        width: 360px;
+        text: root.item.subtitle != "" ? root.item.subtitle : root.item.kind;
+        color: Theme.text-3;
+        font-size: 22px;
+        overflow: elide;
+    }
 }
 
 // A control under the progress bar; a dot under it when it is on.
@@ -77,7 +176,7 @@ export component EncoreWindow inherits Window {
     default-font-family: Theme.ui-font;
 
     in property <bool> reduce-motion;
-    in property <int> place; // 0 setup, 1 status, 2 waiting, 3 playing, 4 settings
+    in property <int> place; // 0 setup, 1 status, 2 waiting, 3 home, 4 playing, 5 detail, 6 queue, 7 link, 8 settings
     in property <string> device-name;
     in property <int> focused-control;
 
@@ -107,6 +206,15 @@ export component EncoreWindow inherits Window {
     in property <int> repeat; // 0 off, 1 the context, 2 the track
     in property <[QueueRow]> queue;
     in property <string> warning;
+
+    // The music app around the player.
+    in property <[MusicCard]> recent;
+    in property <MusicCard> detail;
+    in property <[MusicCard]> full-queue;
+    in property <string> link-error;
+    in property <bool> mini-has-track;
+    in property <image> mini-cover;
+    in property <bool> mini-has-cover;
 
     // Settings.
     in property <[SettingRow]> rows;
@@ -267,6 +375,143 @@ export component EncoreWindow inherits Window {
     }
 
     if root.place == 3: Rectangle {
+        Heading {
+            x: Theme.margin-x;
+            y: 150px;
+            text: "Your music";
+            font-size: 56px;
+        }
+        Text {
+            x: Theme.margin-x;
+            y: 225px;
+            text: "What you've played here, your queue, and anything you open from Spotify.";
+            color: Theme.text-2;
+            font-size: 26px;
+        }
+        HorizontalLayout {
+            x: Theme.margin-x;
+            y: 290px;
+            spacing: 16px;
+            NavButton {
+                label: "Open link";
+                icon: Icons.search;
+                focused: root.focused-control == 0;
+            }
+            NavButton {
+                label: "Queue";
+                icon: Icons.chapters;
+                focused: root.focused-control == 1;
+            }
+            NavButton {
+                label: "Playing";
+                icon: Icons.play;
+                focused: root.focused-control == 2;
+            }
+            NavButton {
+                label: "Settings";
+                icon: Icons.gear;
+                focused: root.focused-control == 3;
+            }
+        }
+        Text {
+            x: Theme.margin-x;
+            y: 392px;
+            text: "Recently played";
+            color: Theme.text;
+            font-size: 30px;
+            font-weight: 600;
+        }
+        HorizontalLayout {
+            x: Theme.margin-x;
+            y: 450px;
+            spacing: 40px;
+            for card[i] in root.recent: MusicTile {
+                item: card;
+                focused: root.focused-control == i + 4;
+            }
+        }
+        if root.recent.length == 0: Text {
+            x: Theme.margin-x;
+            y: 550px;
+            width: 1000px;
+            text: "Play something from Spotify, or choose Open link to start an album, playlist, track, artist or podcast.";
+            color: Theme.text-2;
+            font-size: 28px;
+            wrap: word-wrap;
+        }
+        if root.mini-has-track: Rectangle {
+            x: Theme.margin-x;
+            y: 944px;
+            width: root.width - 2 * Theme.margin-x;
+            height: 104px;
+            border-radius: 24px;
+            background: Theme.surface-2;
+            Rectangle {
+                x: 12px;
+                y: 12px;
+                width: 80px;
+                height: 80px;
+                border-radius: 16px;
+                background: #D9480F;
+                clip: true;
+                if root.mini-has-cover: Image {
+                    width: 100%;
+                    height: 100%;
+                    source: root.mini-cover;
+                    image-fit: ImageFit.cover;
+                }
+                if !root.mini-has-cover: Icon {
+                    x: 28px;
+                    y: 28px;
+                    data: Icons.music;
+                    size: 24px;
+                    color: white;
+                }
+            }
+            VerticalLayout {
+                x: 116px;
+                y: 20px;
+                width: 900px;
+                spacing: 2px;
+                Text {
+                    text: root.track-title;
+                    color: Theme.text;
+                    font-size: 25px;
+                    font-weight: 600;
+                    overflow: elide;
+                }
+                Text {
+                    text: root.by;
+                    color: Theme.text-3;
+                    font-size: 21px;
+                    overflow: elide;
+                }
+            }
+            Control {
+                x: root.width - 240px;
+                y: 6px;
+                icon: root.playing ? Icons.pause : Icons.play;
+                focused: false;
+                big: true;
+            }
+            Rectangle {
+                x: 116px;
+                y: 90px;
+                width: root.width - 2 * Theme.margin-x - 280px;
+                height: 4px;
+                border-radius: 2px;
+                background: Theme.surface-3;
+                Rectangle {
+                    width: parent.width * clamp(root.progress, 0, 1);
+                    height: parent.height;
+                    border-radius: 2px;
+                    background: Theme.text;
+                }
+            }
+        }
+    }
+
+    if root.place == 4: Rectangle {
         // The cover, or its place.
         Rectangle {
             x: Theme.margin-x;
@@ -456,7 +701,168 @@ export component EncoreWindow inherits Window {
         }
     }
 
-    if root.place == 4: Rectangle {
+    if root.place == 5: Rectangle {
+        Rectangle {
+            x: Theme.margin-x;
+            y: 210px;
+            width: 600px;
+            height: 600px;
+            border-radius: Theme.radius-tile;
+            background: root.detail.color;
+            clip: true;
+            if root.detail.has-picture: Image {
+                width: 100%;
+                height: 100%;
+                source: root.detail.picture;
+                image-fit: ImageFit.cover;
+            }
+            if !root.detail.has-picture: Text {
+                text: root.detail.mono;
+                color: white;
+                font-family: Theme.display-font;
+                font-size: 128px;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+        VerticalLayout {
+            x: 800px;
+            y: 260px;
+            width: 980px;
+            spacing: 18px;
+            alignment: start;
+            Text {
+                text: root.detail.kind;
+                color: Theme.text-3;
+                font-size: 24px;
+                font-weight: 600;
+                letter-spacing: 1px;
+            }
+            Heading {
+                text: root.detail.title;
+                max-height: 220px;
+                overflow: elide;
+            }
+            Text {
+                text: root.detail.subtitle;
+                color: Theme.text-2;
+                font-size: 32px;
+            }
+            HorizontalLayout {
+                padding-top: 40px;
+                spacing: 18px;
+                ListRow {
+                    width: 280px;
+                    label: "Play";
+                    icon: Icons.play;
+                    focused: root.focused-control == 0;
+                }
+                if root.detail.kind == "Track" || root.detail.kind == "Episode": ListRow {
+                    width: 280px;
+                    label: "Add to queue";
+                    icon: Icons.plus;
+                    focused: root.focused-control == 1;
+                }
+            }
+        }
+    }
+
+    if root.place == 6: Rectangle {
+        Heading {
+            x: Theme.margin-x;
+            y: 170px;
+            text: "Up next";
+        }
+        Body {
+            x: Theme.margin-x;
+            y: 280px;
+            width: 1000px;
+            text: root.full-queue.length > 0
+                ? "Choose anything in the queue to open its details."
+                : "There is nothing queued. Play an album, playlist or show to build one.";
+        }
+        Rectangle {
+            x: Theme.margin-x;
+            y: 390px;
+            width: 1040px;
+            height: 570px;
+            clip: true;
+            VerticalLayout {
+                y: 0px - max(0, root.focused-control - 5) * 86px;
+                width: parent.width;
+                spacing: 14px;
+                animate y { duration: Theme.row-scroll; easing: Theme.ease; }
+                for row[i] in root.full-queue: ListRow {
+                    label: row.title;
+                    value: row.subtitle;
+                    icon: Icons.music;
+                    focused: root.focused-control == i;
+                }
+            }
+        }
+        if root.mini-has-track: Rectangle {
+            x: 1280px;
+            y: 390px;
+            width: 520px;
+            height: 520px;
+            border-radius: Theme.radius-tile;
+            background: Theme.surface-2;
+            clip: true;
+            if root.mini-has-cover: Image {
+                width: 100%;
+                height: 100%;
+                source: root.mini-cover;
+                image-fit: ImageFit.cover;
+            }
+            if !root.mini-has-cover: Icon {
+                x: 180px;
+                y: 180px;
+                data: Icons.waveform;
+                size: 160px;
+                color: Theme.text-3;
+            }
+        }
+    }
+
+    if root.place == 7: Rectangle {
+        Heading {
+            x: Theme.margin-x;
+            y: 250px;
+            text: "Play from a Spotify link";
+        }
+        Body {
+            x: Theme.margin-x;
+            y: 370px;
+            width: 1100px;
+            text: "Paste a Spotify link or URI from your phone. Encore opens the item here and Soloist plays it on this TV.";
+        }
+        ListRow {
+            x: Theme.margin-x;
+            y: 570px;
+            width: 720px;
+            label: "Enter a Spotify link";
+            icon: Icons.link;
+            focused: root.focused-control == 0;
+        }
+        if root.link-error != "": HorizontalLayout {
+            x: Theme.margin-x;
+            y: 680px;
+            spacing: 12px;
+            Icon {
+                data: Icons.alert;
+                color: Theme.warning;
+            }
+            Text {
+                text: root.link-error;
+                color: Theme.warning;
+                font-size: 24px;
+                vertical-alignment: center;
+            }
+        }
+    }
+
+    if root.place == 8: Rectangle {
         Heading {
             x: Theme.margin-x;
             y: 160px;
@@ -496,7 +902,7 @@ export component EncoreWindow inherits Window {
         height: 36px;
         spacing: 32px;
         alignment: end;
-        if root.place == 3: Hint {
+        if root.place == 4: Hint {
             icon: Icons.play;
             label: "Play or pause";
         }

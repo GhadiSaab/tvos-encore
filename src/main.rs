@@ -7,10 +7,12 @@ mod demo;
 
 use slint::{ComponentHandle, ModelRc, Rgb8Pixel, SharedPixelBuffer, VecModel};
 use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use tvos_app::{Action, AudioEvent, Event, TextRequest, Tone};
 use tvos_encore::audio::{self, SinkCall};
+use tvos_encore::catalog::{self, Item as CatalogItem, Library};
 use tvos_encore::manager::{self, Ask, Config, Manager, Paths, Status};
 use tvos_encore::setup;
 use tvos_encore::soloist::{clock, Command, Playback, Repeat};
@@ -24,8 +26,21 @@ pub enum Place {
     Setup = 0,
     Status = 1,
     Waiting = 2,
-    Playing = 3,
-    Settings = 4,
+    Home = 3,
+    Playing = 4,
+    Detail = 5,
+    Queue = 6,
+    Link = 7,
+    Settings = 8,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum View {
+    Home,
+    Playing,
+    Detail,
+    Queue,
+    Link,
 }
 
 /// The controls under the progress bar, left to right.
@@ -46,6 +61,11 @@ pub struct Encore {
     /// The setup page's address, shown as a QR code.
     pub url: String,
     pub settings: bool,
+    pub view: View,
+    pub library: Library,
+    pub detail: Option<CatalogItem>,
+    pub images: HashMap<String, slint::Image>,
+    pub fetching_images: HashSet<String>,
     /// Setting a new key while one works.
     pub changing_key: bool,
     pub focus: usize,
@@ -53,6 +73,8 @@ pub struct Encore {
     pub cover: Option<slint::Image>,
     pub key_input: Option<u32>,
     pub name_input: Option<u32>,
+    pub link_input: Option<u32>,
+    pub link_error: String,
     /// Forget the account: asked once, done on the second OK.
     pub confirm_forget: bool,
     pub warned: bool,
@@ -101,6 +123,14 @@ fn main() {
     ui.set_reduce_motion(app.preferences().reduce_motion);
     let data = app.data_dir().to_path_buf();
     let device_name = app.local_storage().get_string("device-name").ok().flatten().filter(|n| !n.trim().is_empty()).unwrap_or_else(default_name);
+    let library = match app.local_storage().get_json::<Library>(catalog::RECENT_KEY) {
+        Ok(Some(library)) => library,
+        Ok(None) => Library::default(),
+        Err(err) => {
+            log::warn!("encore: recent music couldn't be read: {err}");
+            Library::default()
+        }
+    };
     let headless = tvos_app::headless();
     let encore = Encore {
         app: app.clone(),
@@ -115,12 +145,19 @@ fn main() {
         page: None,
         url: String::new(),
         settings: false,
+        view: View::Home,
+        library,
+        detail: None,
+        images: HashMap::new(),
+        fetching_images: HashSet::new(),
         changing_key: false,
         focus: 0,
         cover_url: String::new(),
         cover: None,
         key_input: None,
         name_input: None,
+        link_input: None,
+        link_error: String::new(),
         confirm_forget: false,
         warned: false,
         now_ms: None,
@@ -274,13 +311,21 @@ impl Encore {
         match n {
             News::Connected => {
                 self.send(Command::GetState);
-                self.send(Command::GetQueue(5));
+                self.send(Command::GetQueue(50));
             }
             News::Event(ev) => {
+                let had_track = self.playback.has_track();
+                let item_may_change = matches!(ev, tvos_encore::soloist::Event::PlaybackState { .. } | tvos_encore::soloist::Event::TrackChanged { .. });
                 let queue_may_change = matches!(ev, tvos_encore::soloist::Event::TrackChanged { .. });
                 if self.playback.apply(ev) {
+                    if item_may_change {
+                        self.remember_playing();
+                    }
+                    if !had_track && self.playback.has_track() && self.view == View::Home {
+                        self.view = View::Playing;
+                    }
                     if queue_may_change {
-                        self.send(Command::GetQueue(5));
+                        self.send(Command::GetQueue(50));
                     }
                     self.fetch_cover();
                     self.draw();
@@ -297,20 +342,36 @@ impl Encore {
             return;
         }
         self.cover_url = url.clone();
-        self.cover = None;
-        if url.is_empty() || tvos_app::headless() {
+        self.cover = self.images.get(&url).cloned();
+        if url.is_empty() {
             return;
         }
+        self.fetch_image(&url);
+    }
+
+    fn fetch_image(&mut self, url: &str) {
+        if url.is_empty() || tvos_app::headless() || self.images.contains_key(url) || !self.fetching_images.insert(url.to_string()) {
+            return;
+        }
+        let url = url.to_string();
         std::thread::spawn(move || {
             let pixels = tvos_http::Client::default().get(&url, &Vec::new(), 8 << 20).map_err(|e| e.to_string()).and_then(|b| decode_cover(&b));
             match pixels {
                 Ok(p) => post(move |e| {
+                    e.fetching_images.remove(&url);
+                    let image = slint::Image::from_rgb8(p);
+                    e.images.insert(url.clone(), image.clone());
                     if e.cover_url == url {
-                        e.cover = Some(slint::Image::from_rgb8(p));
-                        e.draw();
+                        e.cover = Some(image);
                     }
+                    e.draw();
                 }),
-                Err(err) => log::warn!("encore: a cover: {err}"),
+                Err(err) => {
+                    log::warn!("encore: a cover: {err}");
+                    post(move |e| {
+                        e.fetching_images.remove(&url);
+                    });
+                }
             }
         });
     }
@@ -322,10 +383,28 @@ impl Encore {
         match self.status {
             Status::NeedKey => Place::Setup,
             Status::Running { .. } if self.settings => Place::Settings,
-            Status::Running { .. } if self.playback.has_track() => Place::Playing,
-            Status::Running { .. } => Place::Waiting,
+            Status::Running { .. } if !self.playback.active => Place::Waiting,
+            Status::Running { .. } => match self.view {
+                View::Home => Place::Home,
+                View::Playing => Place::Playing,
+                View::Detail => Place::Detail,
+                View::Queue => Place::Queue,
+                View::Link => Place::Link,
+            },
             _ => Place::Status,
         }
+    }
+
+    fn remember_playing(&mut self) {
+        let Some(item) = self.playback.item.as_ref().and_then(CatalogItem::from_entity) else {
+            return;
+        };
+        let image = item.image_url.clone();
+        self.library.remember(item);
+        if let Err(err) = self.app.local_storage().set_json(catalog::RECENT_KEY, &self.library) {
+            log::warn!("encore: recent music couldn't be saved: {err}");
+        }
+        self.fetch_image(&image);
     }
 
     fn event(&mut self, event: Event) {
@@ -364,6 +443,19 @@ impl Encore {
                 self.ask(Ask::Rename(name));
                 self.draw();
             }
+        } else if Some(id) == self.link_input {
+            self.link_input = None;
+            let Some(link) = text else { return };
+            match catalog::spotify_uri(&link) {
+                Ok(uri) => {
+                    self.link_error.clear();
+                    self.open_detail(CatalogItem::from_uri(uri));
+                }
+                Err(err) => {
+                    self.link_error = err;
+                    self.draw();
+                }
+            }
         }
     }
 
@@ -389,7 +481,12 @@ impl Encore {
                 self.page = None;
                 self.focus = 0;
             }
-            (_, Action::Back) => return self.app.close(),
+            (Place::Home, Action::Back) | (Place::Waiting, Action::Back) | (Place::Setup, Action::Back) => return self.app.close(),
+            (Place::Playing | Place::Detail | Place::Queue | Place::Link, Action::Back) => {
+                self.view = View::Home;
+                self.focus = 0;
+            }
+            (Place::Status, Action::Back) => return self.app.close(),
             (Place::Setup, Action::Ok) => self.type_key(),
             (Place::Status, Action::Ok) => match self.status {
                 Status::BadKey => self.change_key(),
@@ -397,6 +494,22 @@ impl Encore {
                 _ => {}
             },
             (Place::Waiting, Action::Ok) => self.open_settings(),
+            (Place::Home, Action::Left) => self.focus = self.focus.saturating_sub(1),
+            (Place::Home, Action::Right) => self.focus = (self.focus + 1).min(self.home_items().saturating_sub(1)),
+            (Place::Home, Action::Up) => self.focus = self.focus.saturating_sub(4),
+            (Place::Home, Action::Down) => self.focus = (self.focus + 4).min(self.home_items().saturating_sub(1)),
+            (Place::Home, Action::Ok) => self.home_action(),
+            (Place::Link, Action::Ok) => self.type_link(),
+            (Place::Detail, Action::Left) => self.focus = 0,
+            (Place::Detail, Action::Right) if self.can_queue_detail() => self.focus = 1,
+            (Place::Detail, Action::Ok) => self.detail_action(),
+            (Place::Queue, Action::Up) => self.focus = self.focus.saturating_sub(1),
+            (Place::Queue, Action::Down) => self.focus = (self.focus + 1).min(self.playback.upcoming.len().saturating_sub(1)),
+            (Place::Queue, Action::Ok) => {
+                if let Some(item) = self.playback.upcoming.get(self.focus).and_then(|entry| CatalogItem::from_entity(&entry.item)) {
+                    self.open_detail(item);
+                }
+            }
             (Place::Playing, Action::Left) => self.focus = self.focus.saturating_sub(1),
             (Place::Playing, Action::Right) => self.focus = (self.focus + 1).min(CONTROLS - 1),
             (Place::Playing, Action::Ok) => self.control(),
@@ -416,6 +529,67 @@ impl Encore {
 
     fn play_pause(&mut self) {
         self.send(if self.playback.playing() { Command::Pause } else { Command::Play });
+    }
+
+    fn home_items(&self) -> usize {
+        4 + self.library.recent.len().min(4)
+    }
+
+    fn home_action(&mut self) {
+        match self.focus {
+            0 => {
+                self.view = View::Link;
+                self.link_error.clear();
+                self.focus = 0;
+            }
+            1 => {
+                self.view = View::Queue;
+                self.focus = 0;
+            }
+            2 if self.playback.has_track() => {
+                self.view = View::Playing;
+                self.focus = PLAY;
+            }
+            2 => {}
+            3 => self.open_settings(),
+            n => {
+                if let Some(item) = self.library.recent.get(n - 4).cloned() {
+                    self.open_detail(item);
+                }
+            }
+        }
+    }
+
+    fn open_detail(&mut self, item: CatalogItem) {
+        self.fetch_image(&item.image_url);
+        self.detail = Some(item);
+        self.view = View::Detail;
+        self.focus = 0;
+    }
+
+    fn can_queue_detail(&self) -> bool {
+        self.detail.as_ref().is_some_and(|item| matches!(item.kind.as_str(), "track" | "episode"))
+    }
+
+    fn detail_action(&mut self) {
+        let Some(item) = self.detail.clone() else { return };
+        if item.uri.is_empty() {
+            self.app.flash("This item has no Spotify address", Tone::Warning);
+            return;
+        }
+        match self.focus {
+            0 => {
+                self.send(Command::PlayUri(item.uri));
+                self.view = View::Playing;
+                self.focus = PLAY;
+                self.app.flash("Playing on this TV", Tone::Success);
+            }
+            1 if self.can_queue_detail() => {
+                self.send(Command::AddToQueue(item.uri));
+                self.app.flash("Added to the queue", Tone::Success);
+            }
+            _ => {}
+        }
     }
 
     fn control(&mut self) {
@@ -446,6 +620,19 @@ impl Encore {
             ..Default::default()
         });
         self.key_input = Some(id);
+    }
+
+    fn type_link(&mut self) {
+        let id = self.app.text_input(TextRequest {
+            title: "Spotify link or URI".into(),
+            subtitle: "Paste a track, album, playlist, artist, show or episode".into(),
+            layout: tvos_app::TextLayout::Address,
+            min_len: 8,
+            max_len: 512,
+            done_label: "Open".into(),
+            ..Default::default()
+        });
+        self.link_input = Some(id);
     }
 
     fn change_key(&mut self) {
@@ -496,6 +683,12 @@ impl Encore {
                 self.confirm_forget = false;
                 self.settings = false;
                 self.app.flash("The account was forgotten", Tone::Info);
+                self.library = Library::default();
+                self.detail = None;
+                self.images.clear();
+                if let Err(err) = self.app.local_storage().remove(catalog::RECENT_KEY) {
+                    log::warn!("encore: recent music couldn't be removed: {err}");
+                }
                 self.ask(Ask::Forget);
                 if self.manager.is_none() {
                     // Headless: nothing else will say so.
@@ -521,9 +714,72 @@ impl Encore {
         self.ui.set_progress(if dur > 0.0 { (at / dur) as f32 } else { 0.0 });
     }
 
+    fn music_card(&self, item: &CatalogItem) -> MusicCard {
+        let picture = self.images.get(&item.image_url);
+        MusicCard {
+            uri: item.uri.as_str().into(),
+            title: item.title.as_str().into(),
+            subtitle: item.subtitle.as_str().into(),
+            kind: item.kind_label().into(),
+            mono: item.mono().into(),
+            color: music_color(&item.kind),
+            has_picture: picture.is_some(),
+            picture: picture.cloned().unwrap_or_default(),
+        }
+    }
+
+    fn draw_track(&self) {
+        let p = &self.playback;
+        let item = p.item.clone().unwrap_or_default();
+        self.ui.set_track_title(item.name().into());
+        self.ui.set_by(item.by().as_str().into());
+        self.ui.set_album(item.parent().map(|a| a.name().to_string()).unwrap_or_default().as_str().into());
+        self.ui.set_from(
+            p.context
+                .as_ref()
+                .map(|c| c.name())
+                .filter(|n| !n.is_empty())
+                .map(|n| format!("PLAYING FROM {}", n.to_uppercase()))
+                .unwrap_or_default()
+                .as_str()
+                .into(),
+        );
+        self.ui.set_explicit(item.explicit());
+        self.ui.set_playing(p.playing());
+        self.ui.set_shuffle(p.shuffle);
+        self.ui.set_repeat(match Repeat::parse(&p.repeat) {
+            Repeat::Off => 0,
+            Repeat::Context => 1,
+            Repeat::Track => 2,
+        });
+        self.ui.set_has_cover(self.cover.is_some());
+        self.ui.set_mini_has_track(p.has_track());
+        self.ui.set_mini_has_cover(self.cover.is_some());
+        if let Some(c) = &self.cover {
+            self.ui.set_cover(c.clone());
+            self.ui.set_mini_cover(c.clone());
+        }
+        let rows: Vec<QueueRow> = p.upcoming.iter().take(4).map(|q| QueueRow { title: q.item.name().into(), by: q.item.by().into() }).collect();
+        self.ui.set_queue(ModelRc::new(VecModel::from(rows)));
+        let warning = match &self.status {
+            Status::Running { days_left: Some(d), .. } if *d <= manager::WARN_DAYS => expiry_text(*d),
+            _ => String::new(),
+        };
+        self.ui.set_warning(warning.into());
+        self.draw_position();
+    }
+
     pub fn draw(&mut self) {
-        let ui = &self.ui;
         let place = self.place();
+        let visible_images: Vec<String> = match place {
+            Place::Home => self.library.recent.iter().take(4).map(|item| item.image_url.clone()).collect(),
+            Place::Queue => self.playback.upcoming.iter().take(12).filter_map(|entry| entry.item.cover("large")).map(str::to_string).collect(),
+            _ => Vec::new(),
+        };
+        for url in visible_images {
+            self.fetch_image(&url);
+        }
+        let ui = &self.ui;
         ui.set_place(place as i32);
         ui.set_focused_control(self.focus as i32);
         ui.set_device_name(self.device_name.as_str().into());
@@ -541,42 +797,26 @@ impl Encore {
                 ui.set_busy(busy);
                 ui.set_action(action.into());
             }
-            Place::Playing => {
-                let p = &self.playback;
-                let item = p.item.clone().unwrap_or_default();
-                ui.set_track_title(item.name().into());
-                ui.set_by(item.by().as_str().into());
-                ui.set_album(item.parent().map(|a| a.name().to_string()).unwrap_or_default().as_str().into());
-                ui.set_from(
-                    p.context
-                        .as_ref()
-                        .map(|c| c.name())
-                        .filter(|n| !n.is_empty())
-                        .map(|n| format!("PLAYING FROM {}", n.to_uppercase()))
-                        .unwrap_or_default()
-                        .as_str()
-                        .into(),
-                );
-                ui.set_explicit(item.explicit());
-                ui.set_playing(p.playing());
-                ui.set_shuffle(p.shuffle);
-                ui.set_repeat(match Repeat::parse(&p.repeat) {
-                    Repeat::Off => 0,
-                    Repeat::Context => 1,
-                    Repeat::Track => 2,
-                });
-                ui.set_has_cover(self.cover.is_some());
-                if let Some(c) = &self.cover {
-                    ui.set_cover(c.clone());
+            Place::Home => {
+                let cards: Vec<_> = self.library.recent.iter().take(4).map(|item| self.music_card(item)).collect();
+                ui.set_recent(ModelRc::new(VecModel::from(cards)));
+                self.draw_track();
+            }
+            Place::Playing => self.draw_track(),
+            Place::Detail => {
+                if let Some(item) = &self.detail {
+                    ui.set_detail(self.music_card(item));
                 }
-                let rows: Vec<QueueRow> = p.upcoming.iter().take(4).map(|q| QueueRow { title: q.item.name().into(), by: q.item.by().into() }).collect();
-                ui.set_queue(ModelRc::new(VecModel::from(rows)));
-                let warning = match &self.status {
-                    Status::Running { days_left: Some(d), .. } if *d <= manager::WARN_DAYS => expiry_text(*d),
-                    _ => String::new(),
-                };
-                ui.set_warning(warning.into());
-                self.draw_position();
+                self.draw_track();
+            }
+            Place::Queue => {
+                let cards: Vec<_> =
+                    self.playback.upcoming.iter().filter_map(|entry| CatalogItem::from_entity(&entry.item)).map(|item| self.music_card(&item)).collect();
+                ui.set_full_queue(ModelRc::new(VecModel::from(cards)));
+                self.draw_track();
+            }
+            Place::Link => {
+                ui.set_link_error(self.link_error.as_str().into());
             }
             Place::Settings => {
                 ui.set_rows(ModelRc::new(VecModel::from(self.setting_rows())));
@@ -600,6 +840,16 @@ fn expiry_text(days: i64) -> String {
         "Spotify's player is out of date and can't update: connect the TV to the internet.".into()
     } else {
         format!("Spotify's player stops working in {days} days unless it updates: keep the TV online.")
+    }
+}
+
+fn music_color(kind: &str) -> slint::Color {
+    match kind {
+        "album" => slint::Color::from_rgb_u8(0x8B, 0x5C, 0xF6),
+        "playlist" => slint::Color::from_rgb_u8(0x2F, 0x6F, 0xDE),
+        "artist" => slint::Color::from_rgb_u8(0xB8, 0x32, 0x80),
+        "show" | "episode" => slint::Color::from_rgb_u8(0x0F, 0x8B, 0x8D),
+        _ => slint::Color::from_rgb_u8(0xD9, 0x48, 0x0F),
     }
 }
 

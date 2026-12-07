@@ -77,10 +77,20 @@ pub fn step(e: &mut Encore, step: &str) -> bool {
             feed(e, r#"{"type": "auth_state", "logged_in": true, "is_active": true, "device_name": "Living room"}"#);
             feed(e, PLAYING);
             feed(e, QUEUE);
-            e.cover = Some(cover());
+            let cover = cover();
+            e.cover = Some(cover.clone());
+            e.images.insert("demo:cover".into(), cover);
             e.draw();
         }
         _ => {
+            if let Some(link) = step.strip_prefix("link:") {
+                let Some(id) = e.link_input else {
+                    log::error!("encore demo: link: before opening the link keyboard");
+                    std::process::exit(1);
+                };
+                e.text(id, Some(link.to_string()));
+                return true;
+            }
             let Some(file) = step.strip_prefix("soloist:") else { return false };
             match std::fs::read_to_string(file) {
                 Ok(json) => feed(e, &json),

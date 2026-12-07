@@ -3,6 +3,7 @@
 //! audio stream, and the setup page for the phone.
 
 pub mod audio;
+pub mod catalog;
 pub mod manager;
 pub mod setup;
 pub mod soloist;

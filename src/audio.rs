@@ -102,8 +102,9 @@ impl Shared {
 
 /// One stream's connection: the controls, here; the samples, to the writer.
 fn serve(shared: Arc<Shared>, mut conn: UnixStream) {
-    // About 0.7 s of 44.1 kHz stereo in flight between the threads.
-    let (tx, rx) = mpsc::sync_channel::<(u64, Vec<u8>)>(8);
+    // Two frames (about 0.2 s of 44.1 kHz stereo) between the control and
+    // writer threads; the pipe and player provide the remaining pacing.
+    let (tx, rx) = mpsc::sync_channel::<(u64, Vec<u8>)>(2);
     let w = shared.clone();
     let writer = std::thread::spawn(move || write_loop(w, rx));
     let mut format = None;

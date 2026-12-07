@@ -28,6 +28,14 @@ use wire::Frame;
 
 pub const PA_CHANNELS_MAX: usize = 32;
 pub const PA_VOLUME_NORM: u32 = 0x10000;
+const TARGET_DEFAULT_US: u64 = 200_000;
+const TARGET_MIN_US: u64 = 50_000;
+const TARGET_MAX_US: u64 = 250_000;
+
+fn target_bytes(rate: u32, frame: u64, requested: Option<u64>) -> u32 {
+    let from = |us: u64| us * rate as u64 / 1_000_000 * frame;
+    requested.unwrap_or(from(TARGET_DEFAULT_US)).clamp(from(TARGET_MIN_US), from(TARGET_MAX_US)).min(u32::MAX as u64) as u32
+}
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -742,7 +750,7 @@ pub unsafe extern "C" fn pa_stream_new(c: *mut pa_context, _name: *const c_char,
         state: AtomicI32::new(PA_STREAM_UNCONNECTED),
         index,
         shared,
-        target: AtomicU32::new((spec.rate as u64 / 2 * frame) as u32),
+        target: AtomicU32::new(target_bytes(spec.rate, frame, None)),
         write_index: AtomicI64::new(0),
         timing: UnsafeCell::new(pa_timing_info::default()),
         state_cb: Mutex::new((None, P(std::ptr::null_mut()))),
@@ -823,12 +831,8 @@ pub unsafe extern "C" fn pa_stream_connect_playback(
     let shared = (*s).shared.clone();
     let spec = shared.spec;
     let frame = shared.src_frame() as u64;
-    // Between 100 ms and 2 s of what Soloist asked for, half a second if
-    // it didn't.
-    if let Some(a) = attr.as_ref().filter(|a| a.tlength != u32::MAX && a.tlength > 0) {
-        let (lo, hi) = (spec.rate as u64 / 10 * frame, spec.rate as u64 * 2 * frame);
-        (*s).target.store((a.tlength as u64).clamp(lo, hi) as u32, Ordering::SeqCst);
-    }
+    let requested = attr.as_ref().filter(|a| a.tlength != u32::MAX && a.tlength > 0).map(|a| a.tlength as u64);
+    (*s).target.store(target_bytes(spec.rate, frame, requested), Ordering::SeqCst);
     if let Some(v) = volume.as_ref() {
         shared.set_volume(v);
     }
@@ -1209,5 +1213,13 @@ mod tests {
         let s = [1000i16, 1000].iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<_>>();
         assert_eq!(to_s16(PA_SAMPLE_S16LE, &s, 2, &[linear(PA_VOLUME_NORM), 0.0]), [1000i16, 0].iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<_>>());
         assert!((linear(PA_VOLUME_NORM / 2) - 0.125).abs() < 1e-6);
+    }
+
+    #[test]
+    fn realtime_target_is_bounded() {
+        let frame = 8;
+        assert_eq!(target_bytes(44_100, frame, None), (44_100 / 5 * frame as u32));
+        assert_eq!(target_bytes(44_100, frame, Some(88_200_000)), (44_100 / 4 * frame as u32));
+        assert_eq!(target_bytes(44_100, frame, Some(1)), (44_100 / 20 * frame as u32));
     }
 }

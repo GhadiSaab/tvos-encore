@@ -88,9 +88,9 @@ fn soloist_plays_through_the_bridge() {
             pa_threaded_mainloop_wait(m);
         }
 
-        // Half a second fits; then there's no more room until it's sent.
+        // A short real-time target fits; then Soloist waits until it is sent.
         let room = pa_stream_writable_size(s);
-        assert_eq!(room, 44_100 / 2 * 8);
+        assert_eq!(room, 44_100 / 5 * 8);
         let samples: Vec<f32> = (0..room / 4).map(|i| if i % 2 == 0 { 0.5 } else { -0.5 }).collect();
         assert_eq!(pa_stream_write(s, samples.as_ptr() as *const c_void, room, None, 0, 0), 0);
         assert!(pa_stream_writable_size(s) < room);

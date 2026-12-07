@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Home with recently played music and a persistent mini-player.
+- Browse the full queue, open item details, play a Spotify URI and add
+  tracks to the queue.
+- Open an `open.spotify.com` link from the TV keyboard.
+- Lower live-audio latency between Soloist, Encore and TV OS.
+
 ## [0.1.1] - 2026-12-07
 
 - The App Store can install Encore through its stable release.

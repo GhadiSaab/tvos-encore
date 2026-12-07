@@ -98,6 +98,32 @@ fn the_controls_ask_soloist() {
 }
 
 #[test]
+fn home_opens_recent_music_queue_and_spotify_links() {
+    let (p, _) = render("home", "playing-demo back");
+    assert_eq!(pixel(&p, 180, 320), FOCUS, "Open link is focused");
+    assert!(ink(&p, (96, 450), (1720, 860)), "recent music is drawn");
+    assert!(ink(&p, (96, 944), (1824, 1048)), "the mini player is drawn");
+
+    // Recent card: details, then play its URI through Soloist.
+    let (_, log) = render("recent-play", "playing-demo back right right right right ok ok");
+    assert!(log.contains(r#"encore: PlayUri("spotify:track:demo1")"#), "{log}");
+
+    // Queue: the first upcoming item opens as a detail page and plays.
+    let (_, log) = render("queue-play", "playing-demo back right ok ok ok");
+    assert!(log.contains(r#"encore: PlayUri("spotify:track:2")"#), "{log}");
+    let (_, log) = render("queue-add", "playing-demo back right ok ok right ok");
+    assert!(log.contains(r#"encore: AddToQueue("spotify:track:2")"#), "{log}");
+
+    // A link is entered with the system keyboard, as an address.
+    let (_, log) = render("open-link", "playing-demo back ok ok");
+    let ask = log.lines().find(|line| line.contains(r#""type":"text-input""#)).expect(&log);
+    assert!(ask.contains(r#""title":"Spotify link or URI""#), "{ask}");
+    assert!(ask.contains(r#""layout":"address""#), "{ask}");
+    let (_, log) = render("open-link-result", "playing-demo back ok ok link:https://open.spotify.com/album/4aawyAB9vmqN3uQ7FjRGTy ok");
+    assert!(log.contains(r#"encore: PlayUri("spotify:album:4aawyAB9vmqN3uQ7FjRGTy")"#), "{log}");
+}
+
+#[test]
 fn soloist_s_messages_change_what_is_drawn() {
     // Paused by the phone: the big button is play, and OK on it plays.
     let paused = message("paused", r#"{"type":"playback_changed","status":"paused"}"#);

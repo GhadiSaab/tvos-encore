@@ -52,10 +52,15 @@ never logged. **Settings > Forget the account** removes it.
   through PulseAudio, which TV OS doesn't have. Encore's package carries
   its own `lib/libpulse.so.0` ([pulse-bridge](pulse-bridge/)), a small
   library with the part of PulseAudio's API Soloist uses. It hands the
-  samples to Encore, which writes them into a TV OS audio stream.
-  Only Soloist loads it.
+  samples to Encore, which writes them into a TV OS live audio stream.
+  The bridge and TV OS cap their queued sound rather than using the
+  player's two-second video buffer. Only Soloist loads it.
 - **Encore talks to Soloist** over its WebSocket API on `127.0.0.1`: what
   plays, and the controls.
+- **Encore is a TV music app around the receiver.** Home keeps recently
+  played music, the queue can be browsed and opened, and a Spotify link or
+  URI can be pasted to open an item on the TV. Play and Add to queue are
+  sent to Soloist, so audio still uses the one official playback engine.
 - **The music stops when you leave Encore.** TV OS apps run only while
   they're on screen.
 

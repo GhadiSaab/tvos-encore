@@ -229,6 +229,8 @@ pub enum Command {
     GetState,
     GetQueue(u32),
     Play,
+    PlayUri(String),
+    AddToQueue(String),
     Pause,
     SkipNext,
     SkipPrev,
@@ -281,6 +283,8 @@ impl Command {
             Command::GetState => vec![c("get_state")],
             Command::GetQueue(n) => vec![with("get_queue", "limit", json!(n))],
             Command::Play => vec![c("play")],
+            Command::PlayUri(uri) => vec![with("play", "uri", json!(uri))],
+            Command::AddToQueue(uri) => vec![with("add_to_queue", "uri", json!(uri))],
             Command::Pause => vec![c("pause")],
             Command::SkipNext => vec![c("skip_next")],
             Command::SkipPrev => vec![c("skip_prev")],
@@ -459,6 +463,8 @@ mod tests {
             ]
         );
         assert_eq!(v(Command::Seek(3000)), [json!({"type": "command", "command": "seek", "position_ms": 3000})]);
+        assert_eq!(v(Command::PlayUri("spotify:album:a".into())), [json!({"type": "command", "command": "play", "uri": "spotify:album:a"})]);
+        assert_eq!(v(Command::AddToQueue("spotify:track:t".into())), [json!({"type": "command", "command": "add_to_queue", "uri": "spotify:track:t"})]);
     }
 
     #[test]
