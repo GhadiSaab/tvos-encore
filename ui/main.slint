@@ -1,1 +1,527 @@
-export component EncoreWindow inherits Window { width: 1920px; height: 1080px; }
+// Encore's window: setup, ready, and the now-playing screen with its
+// queue and ambient mode, on the design system's ground.
+
+import { Theme, Icons } from "@tvos/theme.slint";
+import { Icon, IconButton } from "@tvos/components.slint";
+
+export struct QueueTile {
+    title: string,
+    artist: string,
+    art: image,
+    has-art: bool,
+}
+
+// Glyphs of our own (24x24, stroked), in the system's style.
+global Glyphs {
+    out property <string> shuffle: "M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5";
+    out property <string> previous: "M19 20L9 12l10-8v16zM5 19V5";
+    out property <string> next: "M5 4l10 8-10 8V4zM19 5v14";
+    out property <string> repeat: "M17 1l4 4-4 4M3 11V9a4 4 0 0 1 4-4h14M7 23l-4-4 4-4M21 13v2a4 4 0 0 1-4 4H3";
+    out property <string> queue: "M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01";
+}
+
+component Cover {
+    in property <image> art;
+    in property <bool> has-art;
+    in property <length> radius: Theme.radius-tile;
+    Rectangle {
+        border-radius: root.radius;
+        clip: true;
+        background: Theme.surface-2;
+        drop-shadow-offset-y: 24px;
+        drop-shadow-blur: 64px;
+        drop-shadow-color: #00000099;
+        if !root.has-art: Icon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            size: parent.width / 3;
+            data: Icons.music;
+            color: Theme.text-3;
+        }
+        if root.has-art: Image {
+            width: 100%;
+            height: 100%;
+            source: root.art;
+            image-fit: fill;
+        }
+    }
+}
+
+// The bottom line: one sentence that says what to do.
+component Message inherits Rectangle {
+    in property <string> text;
+    in property <int> tone; // 0 info, 1 warning, 2 error
+    height: 72px;
+    border-radius: 36px;
+    background: Theme.surface-2;
+    opacity: root.text == "" ? 0 : 1;
+    animate opacity { duration: Theme.panel-in; }
+    HorizontalLayout {
+        padding-left: 28px;
+        padding-right: 32px;
+        spacing: 16px;
+        alignment: center;
+        Rectangle {
+            width: 14px;
+            height: 14px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 7px;
+            background: root.tone == 2 ? Theme.danger : root.tone == 1 ? Theme.warning : Theme.accent;
+        }
+        Text {
+            text: root.text;
+            font-size: 28px;
+            color: Theme.text;
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component EncoreWindow inherits Window {
+    preferred-width: 1920px;
+    preferred-height: 1080px;
+    background: Theme.ground;
+    default-font-family: Theme.ui-font;
+
+    in property <bool> reduce-motion;
+    in property <int> screen; // 0 setup, 1 ready, 2 playing
+    in property <string> device-name;
+    in property <string> message;
+    in property <int> message-tone;
+    // Setup
+    in property <image> qr;
+    in property <bool> has-qr;
+    in property <string> setup-url;
+    in property <string> download-text;
+    in property <float> download-progress: -1; // -1: nothing downloading
+    // Playing: two layers of art, crossfaded on a new track.
+    in property <bool> art-front-a: true;
+    in property <image> cover-a;
+    in property <image> cover-b;
+    in property <bool> has-cover-a;
+    in property <bool> has-cover-b;
+    in property <image> backdrop-a;
+    in property <image> backdrop-b;
+    in property <string> track-title;
+    in property <string> artist;
+    in property <string> album-line;
+    in property <bool> explicit;
+    in property <float> progress;
+    in property <string> elapsed-text;
+    in property <string> remaining-text;
+    in property <bool> scrubbing;
+    in property <bool> is-playing;
+    in property <bool> shuffle;
+    in property <int> repeat; // 0 off, 1 all, 2 one
+    in property <bool> controls-visible: true;
+    in property <bool> on-controls;
+    in property <int> control: 2; // shuffle, previous, play, next, repeat
+    in property <bool> queue-open;
+    in property <[QueueTile]> queue;
+    in property <int> queue-focus;
+    in property <bool> ambient;
+    in property <length> drift-x;
+    in property <length> drift-y;
+
+    init => {
+        Theme.reduce-motion = root.reduce-motion;
+    }
+    changed reduce-motion => {
+        Theme.reduce-motion = root.reduce-motion;
+    }
+
+    property <duration> crossfade: Theme.reduce-motion ? 0ms : 700ms;
+
+    // Setup: the code to scan, and what Encore is doing meanwhile.
+    if root.screen == 0: Rectangle {
+        Text {
+            x: Theme.margin-x;
+            y: 220px;
+            text: "Set up Encore";
+            font-family: Theme.display-font;
+            font-size: 72px;
+            font-weight: 600;
+            color: Theme.text;
+        }
+        Text {
+            x: Theme.margin-x;
+            y: 330px;
+            width: 900px;
+            wrap: word-wrap;
+            text: "Scan the code with your phone. Get a Soloist key from your Spotify Premium account on the page that opens, and paste it there.";
+            font-size: 34px;
+            color: Theme.text-2;
+        }
+        Text {
+            x: Theme.margin-x;
+            y: 520px;
+            width: 900px;
+            text: "Or open " + root.setup-url;
+            font-size: 26px;
+            color: Theme.text-3;
+        }
+        if root.download-progress >= 0: Rectangle {
+            x: Theme.margin-x;
+            y: 640px;
+            width: 760px;
+            height: 90px;
+            Text {
+                y: 0;
+                text: root.download-text;
+                font-size: 26px;
+                color: Theme.text-2;
+            }
+            Rectangle {
+                y: 54px;
+                height: 8px;
+                border-radius: 4px;
+                background: Theme.surface-3;
+                Rectangle {
+                    x: 0;
+                    width: parent.width * clamp(root.download-progress, 0, 1);
+                    border-radius: 4px;
+                    background: Theme.text;
+                }
+            }
+        }
+        Rectangle {
+            x: 1200px;
+            y: 240px;
+            width: 520px;
+            height: 520px;
+            border-radius: Theme.radius-panel;
+            background: #FFFFFF;
+            if root.has-qr: Image {
+                x: 20px;
+                y: 20px;
+                width: 480px;
+                height: 480px;
+                source: root.qr;
+                image-fit: fill;
+            }
+        }
+    }
+
+    // Ready: Spotify on the phone does the rest.
+    if root.screen == 1: Rectangle {
+        Rectangle {
+            x: (parent.width - 160px) / 2;
+            y: 300px;
+            width: 160px;
+            height: 160px;
+            border-radius: 80px;
+            background: #D9480F;
+            Icon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                size: 72px;
+                data: Icons.music;
+                color: #FFFFFF;
+            }
+        }
+        Text {
+            y: 520px;
+            width: parent.width;
+            horizontal-alignment: center;
+            text: "Ready to play";
+            font-family: Theme.display-font;
+            font-size: 72px;
+            font-weight: 600;
+            color: Theme.text;
+        }
+        Text {
+            y: 620px;
+            width: parent.width;
+            horizontal-alignment: center;
+            text: "Open Spotify on your phone and choose “" + root.device-name + "”";
+            font-size: 36px;
+            color: Theme.text-2;
+        }
+    }
+
+    // Now playing: the cover's colours behind, the cover, what it is, where
+    // it is, and the controls (which fade when left alone).
+    if root.screen == 2: Rectangle {
+        property <length> lift: root.queue-open ? -300px : 0px;
+        animate lift { duration: Theme.panel-in; easing: Theme.ease; }
+        Image {
+            width: 100%;
+            height: 100%;
+            source: root.backdrop-a;
+            image-fit: fill;
+            opacity: root.art-front-a ? 1 : 0;
+            animate opacity { duration: root.crossfade; }
+        }
+        Image {
+            width: 100%;
+            height: 100%;
+            source: root.backdrop-b;
+            image-fit: fill;
+            opacity: root.art-front-a ? 0 : 1;
+            animate opacity { duration: root.crossfade; }
+        }
+        // Darker to the right, where the text is.
+        Rectangle {
+            background: @linear-gradient(90deg, #0B0D1066 0%, #0B0D10CC 100%);
+        }
+        Rectangle {
+            x: 160px;
+            y: 200px + parent.lift;
+            width: 600px;
+            height: 600px;
+            Cover {
+                art: root.cover-a;
+                has-art: root.has-cover-a;
+                opacity: root.art-front-a ? 1 : 0;
+                animate opacity { duration: root.crossfade; }
+            }
+            Cover {
+                art: root.cover-b;
+                has-art: root.has-cover-b;
+                opacity: root.art-front-a ? 0 : 1;
+                animate opacity { duration: root.crossfade; }
+            }
+        }
+        Rectangle {
+            x: 860px;
+            y: 230px + parent.lift;
+            width: 900px;
+            height: 560px;
+            Text {
+                y: 0;
+                width: parent.width;
+                text: root.album-line;
+                font-size: 26px;
+                color: Theme.text-2;
+                overflow: elide;
+            }
+            Text {
+                y: 50px;
+                width: parent.width - (root.explicit ? 60px : 0px);
+                text: root.track-title;
+                font-family: Theme.display-font;
+                font-size: 72px;
+                font-weight: 600;
+                color: Theme.text;
+                overflow: elide;
+            }
+            if root.explicit: Rectangle {
+                x: parent.width - 44px;
+                y: 72px;
+                width: 40px;
+                height: 40px;
+                border-radius: 6px;
+                background: Theme.text-2;
+                Text {
+                    text: "E";
+                    font-size: 26px;
+                    font-weight: 700;
+                    color: Theme.ground;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+            Text {
+                y: 150px;
+                width: parent.width;
+                text: root.artist;
+                font-size: 40px;
+                color: Theme.text-2;
+                overflow: elide;
+            }
+            // Where it is: moved locally between Soloist's updates.
+            Rectangle {
+                y: 290px;
+                height: 10px;
+                border-radius: 5px;
+                background: #FFFFFF40;
+                Rectangle {
+                    x: 0;
+                    width: parent.width * clamp(root.progress, 0, 1);
+                    border-radius: 5px;
+                    background: root.scrubbing ? Theme.accent : Theme.text;
+                }
+                if root.scrubbing: Rectangle {
+                    x: parent.width * clamp(root.progress, 0, 1) - 12px;
+                    y: -7px;
+                    width: 24px;
+                    height: 24px;
+                    border-radius: 12px;
+                    background: Theme.text;
+                }
+            }
+            Text {
+                y: 316px;
+                text: root.elapsed-text;
+                font-size: 24px;
+                color: Theme.text-2;
+            }
+            Text {
+                y: 316px;
+                width: parent.width;
+                horizontal-alignment: right;
+                text: root.remaining-text;
+                font-size: 24px;
+                color: Theme.text-2;
+            }
+            HorizontalLayout {
+                y: 410px;
+                height: 96px;
+                spacing: 36px;
+                alignment: start;
+                opacity: root.controls-visible ? 1 : 0;
+                animate opacity { duration: Theme.reduce-motion ? 0ms : 400ms; }
+                IconButton {
+                    size: 72px;
+                    icon: Glyphs.shuffle;
+                    focused: root.on-controls && root.control == 0;
+                    color: root.shuffle ? Theme.accent : Theme.text;
+                    background: transparent;
+                }
+                IconButton {
+                    size: 72px;
+                    icon: Glyphs.previous;
+                    focused: root.on-controls && root.control == 1;
+                    background: transparent;
+                }
+                IconButton {
+                    size: 96px;
+                    icon: root.is-playing ? Icons.pause : Icons.play;
+                    focused: root.on-controls && root.control == 2;
+                    background: #FFFFFF26;
+                }
+                IconButton {
+                    size: 72px;
+                    icon: Glyphs.next;
+                    focused: root.on-controls && root.control == 3;
+                    background: transparent;
+                }
+                Rectangle {
+                    width: 72px;
+                    IconButton {
+                        size: 72px;
+                        icon: Glyphs.repeat;
+                        focused: root.on-controls && root.control == 4;
+                        color: root.repeat > 0 ? Theme.accent : Theme.text;
+                        background: transparent;
+                    }
+                    if root.repeat == 2: Text {
+                        x: 50px;
+                        y: 0;
+                        text: "1";
+                        font-size: 22px;
+                        font-weight: 700;
+                        color: Theme.accent;
+                    }
+                }
+            }
+        }
+        // Up next: a shelf from the bottom.
+        Rectangle {
+            y: root.queue-open ? parent.height - 420px : parent.height + 20px;
+            height: 420px;
+            background: #0B0D10E6;
+            animate y { duration: Theme.panel-in; easing: Theme.ease; }
+            Text {
+                x: Theme.margin-x;
+                y: 36px;
+                text: root.queue.length == 0 ? "Nothing up next" : "Up next";
+                font-size: 32px;
+                font-weight: 600;
+                color: Theme.text;
+            }
+            for t[i] in root.queue: Rectangle {
+                x: Theme.margin-x + i * 260px - max(0, root.queue-focus - 5) * 260px;
+                y: 100px;
+                width: 220px;
+                height: 300px;
+                Rectangle {
+                    x: root.queue-focus == i ? -8px : 0px;
+                    y: root.queue-focus == i ? -8px : 0px;
+                    width: 220px + (root.queue-focus == i ? 16px : 0px);
+                    height: self.width;
+                    border-radius: Theme.radius-tile + 8px;
+                    border-width: 4px;
+                    border-color: root.queue-focus == i ? Theme.focus : transparent;
+                    animate x, y, width { duration: Theme.focus-move; easing: Theme.ease; }
+                }
+                Cover {
+                    width: 220px;
+                    height: 220px;
+                    art: t.art;
+                    has-art: t.has-art;
+                }
+                Text {
+                    y: 234px;
+                    width: 220px;
+                    text: t.title;
+                    font-size: 24px;
+                    color: Theme.text;
+                    overflow: elide;
+                }
+                Text {
+                    y: 266px;
+                    width: 220px;
+                    text: t.artist;
+                    font-size: 20px;
+                    color: Theme.text-2;
+                    overflow: elide;
+                }
+            }
+        }
+    }
+
+    // Ambient: the art drifts slowly, the words big.
+    Rectangle {
+        background: Theme.ground;
+        opacity: root.ambient ? 1 : 0;
+        animate opacity { duration: Theme.reduce-motion ? 0ms : 1500ms; }
+        if root.ambient: Rectangle {
+            Image {
+                width: 100%;
+                height: 100%;
+                source: root.art-front-a ? root.backdrop-a : root.backdrop-b;
+                image-fit: fill;
+                opacity: 0.7;
+            }
+            Rectangle {
+                x: 240px + root.drift-x;
+                y: 190px + root.drift-y;
+                width: 520px;
+                height: 520px;
+                animate x, y { duration: Theme.reduce-motion ? 0ms : 20s; easing: ease-in-out; }
+                Cover {
+                    art: root.art-front-a ? root.cover-a : root.cover-b;
+                    has-art: root.art-front-a ? root.has-cover-a : root.has-cover-b;
+                }
+            }
+            Text {
+                x: 240px;
+                y: 780px;
+                width: 1440px;
+                text: root.track-title;
+                font-family: Theme.display-font;
+                font-size: 96px;
+                font-weight: 600;
+                color: Theme.text;
+                overflow: elide;
+            }
+            Text {
+                x: 240px;
+                y: 900px;
+                width: 1440px;
+                text: root.artist;
+                font-size: 44px;
+                color: Theme.text-2;
+                overflow: elide;
+            }
+        }
+    }
+
+    Message {
+        x: (parent.width - self.preferred-width) / 2;
+        y: parent.height - Theme.margin-y - self.height;
+        text: root.message;
+        tone: root.message-tone;
+    }
+}
