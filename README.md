@@ -5,7 +5,25 @@ TV into a Spotify Connect speaker. Pick the TV in the Spotify app on your
 phone and the music plays here, with the cover, where it is and what comes
 next on screen.
 
-![What plays](docs/screenshots/playing.png)
+## A music app on the TV
+
+Encore keeps the receiver simple and fast, then adds a TV-first interface
+around it: Home for recently played music, a full queue, item details and
+the now-playing player.
+
+| Home | What plays |
+| --- | --- |
+| ![Encore Home](docs/screenshots/home.png) | ![Encore now playing](docs/screenshots/playing.png) |
+
+| Item details | Up next |
+| --- | --- |
+| ![Encore item details](docs/screenshots/detail.png) | ![Encore queue](docs/screenshots/queue.png) |
+
+Open a Spotify track, album, playlist, artist, show or episode by pasting
+an `open.spotify.com` link. The TV resolves playback through Soloist;
+there is no unofficial Spotify client or embedded account token.
+
+![Open a Spotify link](docs/screenshots/link.png)
 
 It runs **Soloist**, Spotify's own headless Connect player, and is its
 screen. No reverse-engineered client, no Web API quota: the TV is a

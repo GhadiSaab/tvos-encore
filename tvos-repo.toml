@@ -16,5 +16,11 @@ description = "Turns the TV into a Spotify Connect speaker with Spotify's own So
 color = "#D9480F"
 mono = "En"
 icon = "encore-tile.png"
-screenshots = ["docs/screenshots/playing.png", "docs/screenshots/setup.png"]
+screenshots = [
+    "docs/screenshots/home.png",
+    "docs/screenshots/playing.png",
+    "docs/screenshots/detail.png",
+    "docs/screenshots/queue.png",
+    "docs/screenshots/setup.png",
+]
 categories = ["music"]
