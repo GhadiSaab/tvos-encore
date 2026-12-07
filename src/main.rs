@@ -1,0 +1,2 @@
+mod soloist;
+fn main() {}

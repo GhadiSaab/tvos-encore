@@ -26,10 +26,8 @@ const DEFAULT_TARGET_USEC: u64 = 2_000_000;
 
 enum Msg {
     Start,
-    Data(Vec<u8>),
-    Cork,
-    Uncork,
-    Flush,
+    /// Samples, and the generation they belong to.
+    Data(Vec<u8>, u32),
 }
 
 struct OutQ {
@@ -40,6 +38,8 @@ struct OutQ {
     sent: u64,
     gain: f32,
     closed: bool,
+    /// Counts flushes: Encore drops samples of an older generation.
+    gen: u32,
 }
 
 struct Out {
@@ -126,7 +126,7 @@ impl Stream {
 
     fn push(&self, m: Msg) {
         let mut q = self.out.q.lock().unwrap();
-        if let Msg::Data(d) = &m {
+        if let Msg::Data(d, _) = &m {
             q.buffered += d.len();
         }
         q.msgs.push_back(m);
@@ -206,13 +206,13 @@ pub fn convert(spec: &SampleSpec, data: &[u8], gain: f32) -> Vec<u8> {
     out
 }
 
-fn sender(out: Arc<Out>, mut sock: UnixStream, spec: SampleSpec) {
+fn sender(out: Arc<Out>, mut sock: UnixStream, spec: SampleSpec, id: u32) {
     loop {
         let (m, gain) = {
             let mut q = out.q.lock().unwrap();
             loop {
                 if let Some(m) = q.msgs.pop_front() {
-                    if let Msg::Data(d) = &m {
+                    if let Msg::Data(d, _) = &m {
                         q.buffered -= d.len();
                         q.sent += d.len() as u64;
                     }
@@ -225,11 +225,12 @@ fn sender(out: Arc<Out>, mut sock: UnixStream, spec: SampleSpec) {
             }
         };
         let r = match m {
-            Msg::Start => wire::write_msg(&mut sock, wire::START, &wire::start_payload(spec.rate, spec.channels as u16)),
-            Msg::Data(d) => wire::write_msg(&mut sock, wire::DATA, &convert(&spec, &d, gain)),
-            Msg::Cork => wire::write_msg(&mut sock, wire::CORK, &[]),
-            Msg::Uncork => wire::write_msg(&mut sock, wire::UNCORK, &[]),
-            Msg::Flush => wire::write_msg(&mut sock, wire::FLUSH, &[]),
+            Msg::Start => wire::write_msg(&mut sock, wire::START, &wire::start_payload(id, spec.rate, spec.channels as u16)),
+            Msg::Data(d, gen) => {
+                let mut p = gen.to_le_bytes().to_vec();
+                p.extend_from_slice(&convert(&spec, &d, gain));
+                wire::write_msg(&mut sock, wire::DATA, &p)
+            }
         };
         if r.and_then(|_| sock.flush()).is_err() {
             // Encore went away: what is written from now on is dropped
@@ -249,6 +250,9 @@ pub unsafe fn fail_or_end(s: *mut Stream, state: c_int) {
     let st = &mut *s;
     if st.state == STREAM_TERMINATED || st.state == STREAM_FAILED {
         return;
+    }
+    if st.socket.is_some() {
+        context::control(st.ctx, wire::END, st.index, None);
     }
     close(st);
     set_state(s, state);
@@ -333,7 +337,7 @@ pub unsafe extern "C" fn pa_stream_new_with_proplist(
         started_cb: (None, std::ptr::null_mut()),
         underflow_cb: (None, std::ptr::null_mut()),
         out: Arc::new(Out {
-            q: Mutex::new(OutQ { msgs: VecDeque::new(), buffered: 0, sent: 0, gain: 1.0, closed: false }),
+            q: Mutex::new(OutQ { msgs: VecDeque::new(), buffered: 0, sent: 0, gain: 1.0, closed: false, gen: 0 }),
             cv: Condvar::new(),
         }),
         socket: None,
@@ -398,10 +402,10 @@ pub unsafe extern "C" fn pa_stream_connect_playback(
                     st.socket = Some(k2);
                     st.push(Msg::Start);
                     if corked {
-                        st.push(Msg::Cork);
+                        context::control(c, wire::CORK, st.index, None);
                     }
-                    let (out, spec) = (st.out.clone(), st.spec);
-                    let _ = std::thread::Builder::new().name("encore-pulse-out".into()).spawn(move || sender(out, k, spec));
+                    let (out, spec, id) = (st.out.clone(), st.spec, st.index);
+                    let _ = std::thread::Builder::new().name("encore-pulse-out".into()).spawn(move || sender(out, k, spec, id));
                     let sp = SendStream(s);
                     st.ticker = Some((*(*c).ml).add_ticker(move || Stream::tick(sp.0)));
                     set_state(s, STREAM_READY);
@@ -488,7 +492,8 @@ pub unsafe extern "C" fn pa_stream_write(
     if nbytes > 0 {
         let bytes = std::slice::from_raw_parts(data as *const u8, nbytes).to_vec();
         st.write_index += nbytes as u64;
-        st.push(Msg::Data(bytes));
+        let gen = st.out.q.lock().unwrap().gen;
+        st.push(Msg::Data(bytes, gen));
     }
     if let Some(f) = free_cb {
         f(data as *mut c_void);
@@ -505,7 +510,7 @@ pub unsafe extern "C" fn pa_stream_cork(s: *mut Stream, b: c_int, cb: StreamSucc
             st.stop_clock();
         }
         st.corked = cork;
-        st.push(if cork { Msg::Cork } else { Msg::Uncork });
+        context::control(st.ctx, if cork { wire::CORK } else { wire::UNCORK }, st.index, None);
     }
     op_success(s, cb, ud, st.state == STREAM_READY)
 }
@@ -516,12 +521,12 @@ pub unsafe extern "C" fn pa_stream_flush(s: *mut Stream, cb: StreamSuccessCb, ud
     if st.state == STREAM_READY {
         {
             let mut q = st.out.q.lock().unwrap();
-            q.msgs.retain(|m| !matches!(m, Msg::Data(_)));
+            q.msgs.retain(|m| !matches!(m, Msg::Data(..)));
             q.buffered = 0;
             q.sent = st.write_index;
-            q.msgs.push_back(Msg::Flush);
+            q.gen += 1;
+            context::control(st.ctx, wire::FLUSH, st.index, Some(q.gen));
         }
-        st.out.cv.notify_one();
         st.base = st.write_index;
         st.since = None;
         st.flowing = false;

@@ -4,7 +4,9 @@
 use crate::mainloop::Mainloop;
 use crate::stream::Stream;
 use crate::types::*;
+use crate::wire;
 use std::os::raw::{c_char, c_int, c_void};
+use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 
 /// Where Encore listens for sound: set by Encore when it starts Soloist.
@@ -19,6 +21,8 @@ pub struct Context {
     sub_cb: (ContextSubscribeCb, *mut c_void),
     subscribed: u32,
     pub socket: Option<PathBuf>,
+    /// The control connection to Encore.
+    pub control: Option<UnixStream>,
     pub streams: Vec<*mut Stream>,
 }
 
@@ -104,6 +108,7 @@ pub unsafe extern "C" fn pa_context_new(api: *mut MainloopApi, _name: *const c_c
         sub_cb: (None, std::ptr::null_mut()),
         subscribed: 0,
         socket: None,
+        control: None,
         streams: Vec::new(),
     }))
 }
@@ -150,7 +155,7 @@ pub unsafe extern "C" fn pa_context_connect(c: *mut Context, _server: *const c_c
         (*c).errno = PA_ERR_BADSTATE;
         return -1;
     }
-    let socket = std::env::var_os(SOCKET_ENV).map(PathBuf::from).filter(|p| p.exists());
+    let socket = std::env::var_os(SOCKET_ENV).map(PathBuf::from);
     set_state(c, CONTEXT_CONNECTING);
     defer(c, move |c| {
         if (*c).state != CONTEXT_CONNECTING {
@@ -158,13 +163,15 @@ pub unsafe extern "C" fn pa_context_connect(c: *mut Context, _server: *const c_c
         }
         set_state(c, CONTEXT_AUTHORIZING);
         set_state(c, CONTEXT_SETTING_NAME);
-        match socket {
-            Some(p) => {
+        let control = socket.as_ref().and_then(|p| UnixStream::connect(p).ok()).filter(|mut k| wire::write_msg(&mut k, wire::HELLO, &[]).is_ok());
+        match (socket, control) {
+            (Some(p), Some(k)) => {
                 (*c).socket = Some(p);
+                (*c).control = Some(k);
                 set_state(c, CONTEXT_READY);
             }
-            None => {
-                crate::log_once("no sound: ENCORE_AUDIO_SOCKET isn't a socket");
+            _ => {
+                crate::log_once("no sound: Encore isn't listening on ENCORE_AUDIO_SOCKET");
                 (*c).errno = PA_ERR_CONNECTIONREFUSED;
                 set_state(c, CONTEXT_FAILED);
             }
@@ -180,6 +187,9 @@ pub unsafe extern "C" fn pa_context_disconnect(c: *mut Context) {
     }
     for s in (*c).streams.clone() {
         crate::stream::fail_or_end(s, STREAM_TERMINATED);
+    }
+    if let Some(k) = (*c).control.take() {
+        let _ = k.shutdown(std::net::Shutdown::Both);
     }
     set_state(c, CONTEXT_TERMINATED);
 }
@@ -247,4 +257,14 @@ pub unsafe extern "C" fn pa_context_set_sink_input_volume(
         finish(o);
     });
     o
+}
+
+/// Tell Encore about stream `id` on the control connection. Small and
+/// read at once by Encore: never held up by the sound.
+pub unsafe fn control(c: *mut Context, kind: u8, id: u32, gen: Option<u32>) {
+    if let Some(k) = (*c).control.as_mut() {
+        if wire::write_msg(k, kind, &wire::control_payload(id, gen)).is_err() {
+            (*c).control = None;
+        }
+    }
 }

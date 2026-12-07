@@ -104,18 +104,27 @@ fn soloists_call_sequence_plays_through_the_socket() {
     std::env::set_var(SOCKET_ENV, &path);
     let (tx, rx) = mpsc::channel::<(u8, usize)>();
     std::thread::spawn(move || {
-        let (mut conn, _) = listener.accept().unwrap();
-        while let Ok((kind, payload)) = wire::read_msg(&mut conn) {
-            if kind == wire::START {
-                assert_eq!(wire::parse_start(&payload), Some((44_100, 2)));
-            }
-            tx.send((kind, payload.len())).unwrap();
-            // Playing at real time: 10 ms per 1764 bytes of S16 stereo.
-            if kind == wire::DATA {
-                std::thread::sleep(Duration::from_micros(payload.len() as u64 * 1_000_000 / 176_400 / 4));
-            }
+        // Two connections: control (HELLO) and the stream's data (START).
+        for _ in 0..2 {
+            let (mut conn, _) = listener.accept().unwrap();
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                while let Ok((kind, payload)) = wire::read_msg(&mut conn) {
+                    if kind == wire::START {
+                        let (_, rate, ch) = wire::parse_start(&payload).unwrap();
+                        assert_eq!((rate, ch), (44_100, 2));
+                    }
+                    if kind == wire::FLUSH {
+                        assert_eq!(wire::u32_at(&payload, 4), Some(1), "generation 1 after the flush");
+                    }
+                    tx.send((kind, payload.len())).unwrap();
+                    // Playing at a quarter of real time's wait.
+                    if kind == wire::DATA {
+                        std::thread::sleep(Duration::from_micros(payload.len() as u64 * 1_000_000 / 176_400 / 4));
+                    }
+                }
+            });
         }
-        tx.send((0, 0)).unwrap();
     });
 
     unsafe {
@@ -219,17 +228,17 @@ fn soloists_call_sequence_plays_through_the_socket() {
         pa_threaded_mainloop_free(ml);
     }
 
-    // What Encore got: the start, samples (S16: half the float bytes), the
-    // pause, the flush, more, and the end.
-    let got: Vec<(u8, usize)> = rx.iter().take_while(|(k, _)| *k != 0).collect();
+    // What Encore got: hello, the start, samples (S16: half the float
+    // bytes, after the generation), the pause, the flush, more, the end.
+    let got: Vec<(u8, usize)> = rx.iter().take_while(|(k, _)| *k != wire::END).collect();
     let kinds: Vec<u8> = got.iter().map(|(k, _)| *k).collect();
-    assert_eq!(kinds[0], wire::START);
-    assert!(got.iter().any(|&(k, n)| k == wire::DATA && n == 100_000 * 44_100 / 1_000_000 * 4));
+    assert_eq!(kinds[0], wire::HELLO);
+    assert!(kinds.contains(&wire::START));
+    assert!(got.iter().any(|&(k, n)| k == wire::DATA && n == 4 + 100_000 * 44_100 / 1_000_000 * 4), "{got:?}");
     let cork = kinds.iter().position(|k| *k == wire::CORK).expect("cork");
     let flush = kinds.iter().position(|k| *k == wire::FLUSH).expect("flush");
     let uncork = kinds.iter().position(|k| *k == wire::UNCORK).expect("uncork");
     assert!(cork < flush && flush < uncork, "{kinds:?}");
-    assert_eq!(kinds.last(), Some(&wire::DATA), "{kinds:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -250,6 +259,14 @@ fn the_library_exports_what_soloist_imports() {
     // The cdylib next to this test's directory (target/<profile>/).
     let exe = std::env::current_exe().unwrap();
     let lib = exe.parent().unwrap().parent().unwrap().join("libpulse.so");
+    // A workspace's `cargo test` doesn't always link the cdylib: build it.
+    let built = std::process::Command::new(std::env::var("CARGO").unwrap_or("cargo".into()))
+        .args(["build", "-p", "encore-pulse", "--lib"])
+        .args(if exe.to_string_lossy().contains("/release/") { &["--release"][..] } else { &[][..] })
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .status()
+        .unwrap();
+    assert!(built.success() && lib.exists(), "no {}", lib.display());
     let Ok(out) = std::process::Command::new("nm").args(["-D", "--defined-only"]).arg(&lib).output() else {
         eprintln!("no nm: skipped");
         return;
