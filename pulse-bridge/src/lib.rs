@@ -172,6 +172,11 @@ unsafe impl<T> Sync for P<T> {}
 
 type Job = Box<dyn FnOnce() + Send>;
 
+/// A stream's callback and its userdata.
+type Slot = Mutex<(pa_stream_notify_cb_t, P<c_void>)>;
+/// Which of a stream's callbacks.
+type Which = fn(&pa_stream) -> &Slot;
+
 // --- The threaded main loop -------------------------------------------------
 
 pub struct pa_threaded_mainloop {
@@ -640,7 +645,13 @@ impl Shared {
         let mut map = pa_channel_map { channels: self.spec.channels, map: [0; PA_CHANNELS_MAX] };
         // Mono, or front left and right, then aux positions.
         for (i, m) in map.map.iter_mut().enumerate().take(self.spec.channels as usize) {
-            *m = if self.spec.channels == 1 { 0 } else if i < 2 { i as c_int + 1 } else { 12 + i as c_int };
+            *m = if self.spec.channels == 1 {
+                0
+            } else if i < 2 {
+                i as c_int + 1
+            } else {
+                12 + i as c_int
+            };
         }
         let q = self.state.lock().unwrap();
         pa_sink_input_info {
@@ -783,7 +794,7 @@ setter!(pa_stream_set_state_callback, state_cb);
 setter!(pa_stream_set_started_callback, started_cb);
 setter!(pa_stream_set_underflow_callback, underflow_cb);
 
-unsafe fn notify(s: P<pa_stream>, which: fn(&pa_stream) -> &Mutex<(pa_stream_notify_cb_t, P<c_void>)>) {
+unsafe fn notify(s: P<pa_stream>, which: Which) {
     let (cb, ud) = *which(&*s.0).lock().unwrap();
     if let Some(cb) = cb {
         cb(s.0, ud.0);
@@ -873,7 +884,7 @@ pub unsafe extern "C" fn pa_stream_connect_playback(
 /// while Encore is full: that is what paces Soloist.
 fn send_loop(shared: Arc<Shared>, mut sock: UnixStream, s: P<pa_stream>, ml: P<pa_threaded_mainloop>) {
     const CHUNK: usize = 16 * 1024;
-    let mut tell: Option<fn(&pa_stream) -> &Mutex<(pa_stream_notify_cb_t, P<c_void>)>> = None;
+    let mut tell: Option<Which> = None;
     loop {
         let frame = {
             let mut q = shared.state.lock().unwrap();
@@ -945,7 +956,7 @@ fn send_loop(shared: Arc<Shared>, mut sock: UnixStream, s: P<pa_stream>, ml: P<p
     };
 }
 
-unsafe fn post_from_sender(s: P<pa_stream>, ml: P<pa_threaded_mainloop>, which: fn(&pa_stream) -> &Mutex<(pa_stream_notify_cb_t, P<c_void>)>) {
+unsafe fn post_from_sender(s: P<pa_stream>, ml: P<pa_threaded_mainloop>, which: Which) {
     let p = stream_ref(s.0);
     post(
         ml.0,
@@ -1082,7 +1093,8 @@ pub unsafe extern "C" fn pa_stream_cork(s: *mut pa_stream, b: c_int, cb: pa_stre
 
 #[no_mangle]
 pub unsafe extern "C" fn pa_stream_is_corked(s: *const pa_stream) -> c_int {
-    (&(*s).shared).state.lock().unwrap().corked as c_int
+    let shared = &(*s).shared;
+    shared.state.lock().unwrap().corked as c_int
 }
 
 #[no_mangle]

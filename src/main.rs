@@ -82,7 +82,11 @@ fn post(f: impl FnOnce(&mut Encore) + Send + 'static) {
 
 /// The name phones show: the box's, or "TV".
 fn default_name() -> String {
-    std::fs::read_to_string("/proc/sys/kernel/hostname").ok().map(|h| h.trim().to_string()).filter(|h| !h.is_empty() && h != "localhost" && h != "(none)").unwrap_or_else(|| "TV".into())
+    std::fs::read_to_string("/proc/sys/kernel/hostname")
+        .ok()
+        .map(|h| h.trim().to_string())
+        .filter(|h| !h.is_empty() && h != "localhost" && h != "(none)")
+        .unwrap_or_else(|| "TV".into())
 }
 
 fn main() {
@@ -206,7 +210,7 @@ impl Encore {
     /// The bridge's stream, for the system's.
     fn sink(&mut self, call: SinkCall) {
         match call {
-            SinkCall::Start { rate, channels } => self.app.audio_start(rate, channels as u16),
+            SinkCall::Start { rate, channels } => self.app.audio_start(rate, channels),
             SinkCall::Pause => self.app.audio_pause(),
             SinkCall::Resume => self.app.audio_resume(),
             SinkCall::Stop => self.app.audio_stop(),
@@ -541,7 +545,16 @@ impl Encore {
                 ui.set_track_title(item.name().into());
                 ui.set_by(item.by().as_str().into());
                 ui.set_album(item.parent().map(|a| a.name().to_string()).unwrap_or_default().as_str().into());
-                ui.set_from(p.context.as_ref().map(|c| c.name()).filter(|n| !n.is_empty()).map(|n| format!("PLAYING FROM {}", n.to_uppercase())).unwrap_or_default().as_str().into());
+                ui.set_from(
+                    p.context
+                        .as_ref()
+                        .map(|c| c.name())
+                        .filter(|n| !n.is_empty())
+                        .map(|n| format!("PLAYING FROM {}", n.to_uppercase()))
+                        .unwrap_or_default()
+                        .as_str()
+                        .into(),
+                );
                 ui.set_explicit(item.explicit());
                 ui.set_playing(p.playing());
                 ui.set_shuffle(p.shuffle);
@@ -567,7 +580,8 @@ impl Encore {
                 ui.set_rows(ModelRc::new(VecModel::from(self.setting_rows())));
                 let about = match &self.status {
                     Status::Running { version, days_left, .. } => {
-                        let left = days_left.map(|d| format!("\nThis build stops working in {d} days; Encore gets the next one by itself.")).unwrap_or_default();
+                        let left =
+                            days_left.map(|d| format!("\nThis build stops working in {d} days; Encore gets the next one by itself.")).unwrap_or_default();
                         format!("Spotify Soloist {version}{left}\n\nEncore {}\nThe music plays while Encore is open.", env!("CARGO_PKG_VERSION"))
                     }
                     _ => format!("Encore {}", env!("CARGO_PKG_VERSION")),
@@ -595,7 +609,9 @@ fn status_words(s: &Status) -> (&'static str, String, bool, &'static str) {
             ("Getting Spotify's player", format!("Encore downloads Soloist from Spotify once, about 15 MB, and keeps it up to date.{so_far}"), true, "")
         }
         Status::Starting => ("Starting Spotify's player", "A moment.".into(), true, ""),
-        Status::BadKey => ("Spotify didn't take the key", "Make a new Soloist key on Spotify for Developers and set it again.".into(), false, "Set the key again"),
+        Status::BadKey => {
+            ("Spotify didn't take the key", "Make a new Soloist key on Spotify for Developers and set it again.".into(), false, "Set the key again")
+        }
         Status::Failed(why) => ("Spotify doesn't play right now", why.clone(), false, "Try again"),
         Status::Stopped => ("Stopped", String::new(), false, ""),
         Status::NeedKey | Status::Running { .. } => ("", String::new(), false, ""),

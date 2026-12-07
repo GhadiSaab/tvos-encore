@@ -94,10 +94,16 @@ pub enum Status {
     /// No key yet: setting up.
     NeedKey,
     /// Getting Soloist: this much so far.
-    Downloading { bytes: u64 },
+    Downloading {
+        bytes: u64,
+    },
     Starting,
     /// Soloist is up: its WebSocket, its version, and how long it has left.
-    Running { ws: SocketAddr, version: String, days_left: Option<i64> },
+    Running {
+        ws: SocketAddr,
+        version: String,
+        days_left: Option<i64>,
+    },
     /// Spotify didn't take the key.
     BadKey,
     /// Words for the viewer.
@@ -127,7 +133,8 @@ impl Manager {
     /// Start looking after Soloist, telling `status` (on the manager's thread).
     pub fn spawn(config: Config, status: impl Fn(Status) + Send + 'static) -> Manager {
         let (tx, rx) = mpsc::channel();
-        let thread = std::thread::Builder::new().name("encore-soloist".into()).spawn(move || Run::new(config, rx, Box::new(status)).run()).expect("spawn the manager");
+        let thread =
+            std::thread::Builder::new().name("encore-soloist".into()).spawn(move || Run::new(config, rx, Box::new(status)).run()).expect("spawn the manager");
         Manager { tx, thread: Some(thread) }
     }
 
@@ -267,7 +274,8 @@ pub fn unpack(archive: &[u8], dir: &Path) -> Result<(), String> {
             continue;
         }
         let path = entry.path().map_err(|e| e.to_string())?.into_owned();
-        let name = path.components().filter(|c| !matches!(c, std::path::Component::CurDir)).map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>();
+        let name =
+            path.components().filter(|c| !matches!(c, std::path::Component::CurDir)).map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>();
         let [name] = name.as_slice() else { continue };
         if !matches!(name.as_str(), "soloist" | "CHANGELOG.md" | "THIRD_PARTY_LICENSES.txt") {
             continue;

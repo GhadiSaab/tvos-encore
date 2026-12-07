@@ -11,6 +11,7 @@ use std::time::Duration;
 use tungstenite::{Message, WebSocket};
 
 /// What the connection has to say.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum News {
     Connected,
@@ -51,19 +52,16 @@ impl Drop for Client {
 
 fn run(addr: SocketAddr, rx: Receiver<Command>, stop: &AtomicBool, news: &dyn Fn(News)) {
     while !stop.load(Ordering::SeqCst) {
-        match connect(addr) {
-            Ok(mut ws) => {
-                // Whatever was asked while there was no connection is stale.
-                while rx.try_recv().is_ok() {}
-                news(News::Connected);
-                let why = serve(&mut ws, &rx, stop, news);
-                let _ = ws.close(None);
-                if stop.load(Ordering::SeqCst) {
-                    return;
-                }
-                news(News::Disconnected(why));
+        if let Ok(mut ws) = connect(addr) {
+            // Whatever was asked while there was no connection is stale.
+            while rx.try_recv().is_ok() {}
+            news(News::Connected);
+            let why = serve(&mut ws, &rx, stop, news);
+            let _ = ws.close(None);
+            if stop.load(Ordering::SeqCst) {
+                return;
             }
-            Err(_) => {}
+            news(News::Disconnected(why));
         }
         std::thread::sleep(Duration::from_millis(500));
     }

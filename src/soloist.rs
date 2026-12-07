@@ -125,7 +125,8 @@ pub struct QueueEntry {
     pub item: Entity,
 }
 
-/// What Soloist says.
+/// What Soloist says. One at a time, never stored: its size is no matter.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {

@@ -83,7 +83,8 @@ mod tests {
 
     #[test]
     fn frames_go_and_come_back() {
-        let frames = [Frame::Start { rate: 44_100, channels: 2 }, Frame::Pcm(vec![1, 2, 3, 4]), Frame::Cork(true), Frame::Cork(false), Frame::Flush, Frame::End];
+        let frames =
+            [Frame::Start { rate: 44_100, channels: 2 }, Frame::Pcm(vec![1, 2, 3, 4]), Frame::Cork(true), Frame::Cork(false), Frame::Flush, Frame::End];
         let mut buf = Vec::new();
         for f in &frames {
             f.write_to(&mut buf).unwrap();

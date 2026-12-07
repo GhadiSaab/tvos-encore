@@ -1,0 +1,19 @@
+# Changelog
+
+## [0.1.0] - 2026-12-07
+
+### Added
+
+- The TV as a Spotify Connect speaker, with Spotify's Soloist player:
+  pick the TV in the Spotify app on a phone and the music plays here.
+- Setting up from the phone: a QR code opens a page on the home network
+  where the Soloist key is pasted. Or type it with the remote.
+- What plays: the cover, the artists, the album, where it is, what comes
+  next; shuffle, previous, play or pause, next and repeat, and the
+  remote's media keys.
+- Soloist is downloaded from Spotify on the TV, checked for a new build
+  every three days, and the last build that worked is kept. Encore warns
+  two weeks before a build stops working if it can't update.
+- Settings: the name phones show, a new key, forgetting the account.
+
+[0.1.0]: https://github.com/GhadiSaab/tvos-encore/releases/tag/v0.1.0

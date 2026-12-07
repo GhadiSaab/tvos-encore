@@ -164,10 +164,12 @@ fn tone() {
             lock(ml);
             let room = writable(s) / 8;
             if room > 0 {
-                let frames: Vec<f32> = (t..t + room as u64).flat_map(|i| {
-                    let x = (i as f32 * 440.0 * std::f32::consts::TAU / 44_100.0).sin() * 0.5;
-                    [x, x]
-                }).collect();
+                let frames: Vec<f32> = (t..t + room as u64)
+                    .flat_map(|i| {
+                        let x = (i as f32 * 440.0 * std::f32::consts::TAU / 44_100.0).sin() * 0.5;
+                        [x, x]
+                    })
+                    .collect();
                 write(s, frames.as_ptr() as *const c_void, frames.len() * 4, null, 0, 0);
                 t += room as u64;
             }

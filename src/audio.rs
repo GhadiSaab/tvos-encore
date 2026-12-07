@@ -57,18 +57,16 @@ impl Server {
         let shared = Arc::new(Shared { sink: Box::new(sink), paths: Mutex::new(rx), current: Mutex::new((0, None)), next_gen: AtomicU64::new(1) });
         let closed = Arc::new(AtomicBool::new(false));
         let c = closed.clone();
-        std::thread::Builder::new()
-            .name("encore-audio".into())
-            .spawn(move || {
-                for conn in listener.incoming() {
-                    if c.load(Ordering::SeqCst) {
-                        return;
-                    }
-                    let Ok(conn) = conn else { continue };
-                    let s = shared.clone();
-                    std::thread::spawn(move || serve(s, conn));
+        std::thread::Builder::new().name("encore-audio".into()).spawn(move || {
+            for conn in listener.incoming() {
+                if c.load(Ordering::SeqCst) {
+                    return;
                 }
-            })?;
+                let Ok(conn) = conn else { continue };
+                let s = shared.clone();
+                std::thread::spawn(move || serve(s, conn));
+            }
+        })?;
         Ok(Server { paths: tx, path: socket.to_path_buf(), closed })
     }
 
