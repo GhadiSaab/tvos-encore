@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.3.1] - 2026-12-08
+
+Follows Spotify's Web API as it is for apps since February 2026.
+
+- Like, follow and save through `/me/library`: albums, playlists and
+  podcasts can now be saved to your library from their page.
+- An artist's popular songs come from search (Spotify took away top
+  tracks).
+- A playlist that isn't yours says why its songs aren't listed; Play
+  starts it all the same. Your own load 50 at a time, up to 500.
+- New releases are gone from Home: Spotify no longer offers them.
+- An artist's page has no empty line where a subtitle was.
+
 ## [0.3.0] - 2026-12-08
 
 A TV music app for Spotify, made for the remote.
@@ -7,7 +20,7 @@ A TV music app for Spotify, made for the remote.
 - A tab bar (Home, Search, Library, Settings) that slides away as you
   scroll, and what plays always one press away.
 - Home: shelves of recently played music, your playlists, what's on
-  repeat, top artists, saved albums, new releases and podcasts.
+  repeat, top artists, saved albums and podcasts.
 - Pages for albums, playlists, artists and podcasts over their cover's
   colours: Play, Shuffle, Follow, go to the artist; a song plays from
   there in its album or playlist.
@@ -59,3 +72,4 @@ A TV music app for Spotify, made for the remote.
 [0.2.0]: https://github.com/GhadiSaab/tvos-encore/releases/tag/v0.2.0
 [0.3.0]: https://github.com/GhadiSaab/tvos-encore/releases/tag/v0.3.0
 [0.1.0]: https://github.com/GhadiSaab/tvos-encore/releases/tag/v0.1.0
+[0.3.1]: https://github.com/GhadiSaab/tvos-encore/releases/tag/v0.3.1

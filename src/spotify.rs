@@ -35,7 +35,6 @@ pub struct Catalog {
     pub albums: Vec<Item>,
     pub artists: Vec<Item>,
     pub shows: Vec<Item>,
-    pub new_releases: Vec<Item>,
     pub loaded: bool,
 }
 
@@ -53,7 +52,6 @@ impl Catalog {
         add("On repeat", &self.top_tracks);
         add("Your top artists", &self.top_artists);
         add("Saved albums", &self.albums);
-        add("New releases", &self.new_releases);
         add("Podcasts", &self.shows);
         shelves
     }
@@ -93,16 +91,19 @@ pub struct Detail {
     /// An artist's albums and singles.
     pub albums: Vec<Item>,
     /// The context `tracks` play in: the album, the playlist, the show.
-    /// Empty: they play as a list of URIs (an artist's top songs, Liked
+    /// Empty: they play as a list of URIs (an artist's popular songs, Liked
     /// Songs).
     pub context_uri: String,
-    /// An artist: whether the viewer follows them.
-    pub following: Option<bool>,
 }
 
 pub struct Api {
     http: tvos_http::Client,
     session: Session,
+}
+
+/// URIs for a query: `spotify:track:x,spotify:album:y`, escaped.
+fn uris_query(uris: &[&str]) -> String {
+    uris.join(",").replace(':', "%3A").replace(',', "%2C")
 }
 
 /// The most songs a page lists: enough for nearly every playlist, few
@@ -150,7 +151,6 @@ impl Api {
             let albums = s.spawn(|| self.page::<SavedAlbum>(&format!("{BASE}/me/albums?limit=50")));
             let artists = s.spawn(|| self.get::<FollowedArtists>(&format!("{BASE}/me/following?type=artist&limit=50")));
             let shows = s.spawn(|| self.page::<SavedShow>(&format!("{BASE}/me/shows?limit=50")));
-            let new_releases = s.spawn(|| self.get::<NewReleases>(&format!("{BASE}/browse/new-releases?limit=30")));
             let mut take = |name: &str, r: Result<Vec<Item>, String>| match r {
                 Ok(items) => items,
                 Err(err) => {
@@ -166,10 +166,9 @@ impl Api {
             c.albums = take("albums", joined(albums.join()).map(|p| p.into_iter().map(|a| a.album.into_item()).collect()));
             c.artists = take("followed artists", joined(artists.join()).map(|f| f.artists.items.into_iter().map(RawArtist::into_item).collect()));
             c.shows = take("shows", joined(shows.join()).map(|p| p.into_iter().map(|s| s.show.into_item()).collect()));
-            c.new_releases = take("new releases", joined(new_releases.join()).map(|n| n.albums.items.into_iter().flatten().map(RawAlbum::into_item).collect()));
         });
         // Nothing at all came: say so (signed out, offline).
-        if errors.len() == 8 {
+        if errors.len() == 7 {
             return Err(errors.swap_remove(0));
         }
         Ok(c)
@@ -244,7 +243,6 @@ impl Api {
                     ..Default::default()
                 };
                 d.image_url = large_image(&a.images);
-                d.description = a.label.clone();
                 let total = a.total_tracks;
                 let (uri, tracks) = Self::album_tracks(a);
                 let minutes = tracks.iter().map(|t| t.duration_ms).sum::<u64>() / 60_000;
@@ -254,11 +252,11 @@ impl Api {
             }
             "playlist" => {
                 let p: FullPlaylist = self.get(&format!("{BASE}/playlists/{id}?additional_types=track,episode"))?;
-                // Spotify renamed `tracks` `items`, the field and its address.
-                let field = if p.tracks.is_some() { "tracks" } else { "items" };
-                let first = p.tracks.or(p.items).unwrap_or_default();
+                // Spotify lists the songs of the viewer's own playlists only
+                // (`items`; `tracks` before 2026).
+                let first = p.items.or(p.tracks).unwrap_or_default();
                 let (total, mut entries) = (first.total, first.items);
-                self.rest(&mut entries, total, 100, |at| format!("{BASE}/playlists/{id}/{field}?limit=100&offset={at}&additional_types=track,episode"));
+                self.rest(&mut entries, total, 50, |at| format!("{BASE}/playlists/{id}/items?limit=50&offset={at}&additional_types=track,episode"));
                 d.tracks = entries.into_iter().filter_map(|e| e.track.or(e.item)).filter_map(PlaylistTrack::into_item).collect();
                 let saves = p.followers.map(|f| f.total).unwrap_or(0);
                 let minutes = d.tracks.iter().map(|t| t.duration_ms).sum::<u64>() / 60_000;
@@ -278,16 +276,14 @@ impl Api {
                 d.context_uri = p.uri;
             }
             "artist" => {
-                let (a, top, albums, follows) = std::thread::scope(|s| {
-                    let a = s.spawn(|| self.get::<FullArtist>(&format!("{BASE}/artists/{id}")));
-                    let follows = s.spawn(|| self.get::<Vec<bool>>(&format!("{BASE}/me/following/contains?type=artist&ids={id}")));
-                    let top = s.spawn(|| self.get::<TrackList>(&format!("{BASE}/artists/{id}/top-tracks")));
+                let (a, top, albums) = std::thread::scope(|s| {
                     let albums = s.spawn(|| self.page::<Option<RawAlbum>>(&format!("{BASE}/artists/{id}/albums?include_groups=album,single&limit=30")));
-                    (joined(a.join()), joined(top.join()), joined(albums.join()), joined(follows.join()))
+                    let a = self.get::<FullArtist>(&format!("{BASE}/artists/{id}"));
+                    let top = a.as_ref().map_err(Clone::clone).and_then(|a| self.popular(&a.name, &a.uri));
+                    (a, top, joined(albums.join()))
                 });
                 let a = a?;
-                d.following = follows.ok().and_then(|f| f.first().copied());
-                d.tracks = top.map(|t| t.tracks.into_iter().map(RawTrack::into_item).collect()).unwrap_or_else(|err| {
+                d.tracks = top.unwrap_or_else(|err| {
                     log::warn!("encore: an artist's top songs: {err}");
                     Vec::new()
                 });
@@ -295,10 +291,8 @@ impl Api {
                     log::warn!("encore: an artist's albums: {err}");
                     Vec::new()
                 });
-                let followers = a.followers.map(|f| f.total).unwrap_or(0);
-                let fans = if followers > 0 { format!("{} followers", thousands(followers)) } else { String::new() };
                 let genre = a.genres.first().map(|g| title_case(g)).unwrap_or_default();
-                d.meta = join_dot(&["Artist", &genre, &fans]);
+                d.meta = join_dot(&["Artist", &genre]);
                 d.image_url = large_image(&a.images);
                 d.header = Item {
                     artist_uri: a.uri.clone(),
@@ -328,10 +322,10 @@ impl Api {
                         i
                     })
                     .collect();
-                d.meta = join_dot(&["Podcast", &s.publisher, &format!("{} episodes", s.total_episodes)]);
+                d.meta = join_dot(&["Podcast", &format!("{} episodes", s.total_episodes)]);
                 d.description = strip_tags(&s.description);
                 d.image_url = large_image(&s.images);
-                d.header = Item { uri: s.uri.clone(), kind: "show".into(), title: s.name, subtitle: s.publisher, image_url: cover, ..Default::default() };
+                d.header = Item { uri: s.uri.clone(), kind: "show".into(), title: s.name, subtitle: "Podcast".into(), image_url: cover, ..Default::default() };
                 d.context_uri = s.uri;
             }
             "collection" => {
@@ -375,22 +369,28 @@ impl Api {
         Ok(d)
     }
 
-    /// Whether each track is in the viewer's Liked Songs.
-    pub fn saved(&self, ids: &[&str]) -> Result<Vec<bool>, String> {
-        if ids.is_empty() {
+    /// Whether each of `uris` (songs, albums, playlists, podcasts,
+    /// artists; at most 40) is in the viewer's library.
+    pub fn saved(&self, uris: &[&str]) -> Result<Vec<bool>, String> {
+        if uris.is_empty() {
             return Ok(Vec::new());
         }
-        self.get(&format!("{BASE}/me/tracks/contains?ids={}", ids.join(",")))
+        self.get(&format!("{BASE}/me/library/contains?uris={}", uris_query(uris)))
     }
 
-    /// Save a track to Liked Songs, or take it out.
-    pub fn set_saved(&self, id: &str, saved: bool) -> Result<(), String> {
-        self.send(if saved { "PUT" } else { "DELETE" }, &format!("{BASE}/me/tracks?ids={id}"), None)
+    /// Put something in the library (Liked Songs, a saved album, a
+    /// followed artist) or take it out.
+    pub fn set_saved(&self, uri: &str, saved: bool) -> Result<(), String> {
+        self.send(if saved { "PUT" } else { "DELETE" }, &format!("{BASE}/me/library?uris={}", uris_query(&[uri])), None)
     }
 
-    /// Follow an artist, or stop.
-    pub fn set_following(&self, id: &str, follow: bool) -> Result<(), String> {
-        self.send(if follow { "PUT" } else { "DELETE" }, &format!("{BASE}/me/following?type=artist&ids={id}"), None)
+    /// An artist's popular songs: Spotify's search for their songs, which
+    /// it orders by popularity, keeping theirs.
+    fn popular(&self, name: &str, uri: &str) -> Result<Vec<Item>, String> {
+        let mut url = Url::parse(&format!("{BASE}/search")).expect("Spotify search URL");
+        url.query_pairs_mut().append_pair("q", &format!("artist:\"{name}\"")).append_pair("type", "track").append_pair("limit", "10");
+        let r: SearchResponse = self.get(url.as_str())?;
+        Ok(r.tracks.items.into_iter().flatten().filter(|t| t.artists.iter().any(|a| a.uri == uri)).map(RawTrack::into_item).collect())
     }
 
     /// Start music on the TV's Soloist (found by its name among the
@@ -519,12 +519,6 @@ struct SearchResponse {
 struct RecentResponse {
     #[serde(default)]
     items: Vec<RecentEntry>,
-}
-
-#[derive(Deserialize)]
-struct NewReleases {
-    #[serde(default)]
-    albums: ApiPage<Option<RawAlbum>>,
 }
 
 #[derive(Deserialize)]
@@ -667,8 +661,6 @@ struct FullAlbum {
     #[serde(default)]
     total_tracks: u64,
     #[serde(default)]
-    label: String,
-    #[serde(default)]
     tracks: ApiPage<RawTrack>,
 }
 
@@ -706,8 +698,6 @@ struct FullArtist {
     images: Vec<ApiImage>,
     #[serde(default)]
     genres: Vec<String>,
-    #[serde(default)]
-    followers: Option<Followers>,
 }
 
 #[derive(Deserialize)]
@@ -808,14 +798,12 @@ struct RawShow {
     #[serde(default)]
     name: String,
     #[serde(default)]
-    publisher: String,
-    #[serde(default)]
     images: Vec<ApiImage>,
 }
 
 impl RawShow {
     fn into_item(self) -> Item {
-        Item { uri: self.uri, kind: "show".into(), title: self.name, subtitle: self.publisher, image_url: tile_image(&self.images), ..Default::default() }
+        Item { uri: self.uri, kind: "show".into(), title: self.name, subtitle: "Podcast".into(), image_url: tile_image(&self.images), ..Default::default() }
     }
 }
 
@@ -825,8 +813,6 @@ struct FullShow {
     uri: String,
     #[serde(default)]
     name: String,
-    #[serde(default)]
-    publisher: String,
     #[serde(default)]
     description: String,
     #[serde(default)]
@@ -892,12 +878,6 @@ struct SavedTrack {
 }
 
 #[derive(Deserialize)]
-struct TrackList {
-    #[serde(default)]
-    tracks: Vec<RawTrack>,
-}
-
-#[derive(Deserialize)]
 struct Devices {
     #[serde(default)]
     devices: Vec<Device>,
@@ -918,6 +898,11 @@ fn join_names<'a>(names: impl Iterator<Item = &'a str>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn library_uris_are_one_escaped_list() {
+        assert_eq!(uris_query(&["spotify:track:a", "spotify:artist:b"]), "spotify%3Atrack%3Aa%2Cspotify%3Aartist%3Ab");
+    }
 
     #[test]
     fn nested_spotify_objects_become_catalog_items() {

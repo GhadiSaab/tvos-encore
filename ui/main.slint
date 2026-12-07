@@ -597,7 +597,8 @@ export component EncoreWindow inherits Window {
     in property <bool> page-has-backdrop;
     in property <image> page-backdrop;
     in property <color> page-tint: #1E2228;
-    in property <bool> page-loading;
+    /// Where the list would be: loading, or why there is none.
+    in property <string> page-note;
 
     // Sign in.
     in property <image> account-qr;
@@ -1011,7 +1012,7 @@ export component EncoreWindow inherits Window {
                     max-height: 170px;
                     overflow: elide;
                 }
-                Text {
+                if root.page-card.subtitle != "": Text {
                     text: root.page-card.subtitle;
                     color: Theme.text;
                     font-size: 32px;
@@ -1075,10 +1076,12 @@ export component EncoreWindow inherits Window {
                     }
                 }
             }
-            if root.page-loading && root.page-tracks.length == 0: Text {
+            if root.page-note != "": Text {
                 x: 96px;
                 y: 620px;
-                text: "Loading…";
+                width: 1200px;
+                wrap: word-wrap;
+                text: root.page-note;
                 color: Theme.text-3;
                 font-size: 26px;
             }

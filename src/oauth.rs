@@ -19,7 +19,7 @@ pub const CLIENT_ID_KEY: &str = "spotify-web-client-id";
 
 const TOKEN_URL: &str = "https://accounts.spotify.com/api/token";
 const AUTHORIZE_URL: &str = "https://accounts.spotify.com/authorize";
-const SCOPES: &str = "user-read-private user-read-recently-played user-top-read user-library-read user-library-modify playlist-read-private playlist-read-collaborative user-follow-read user-follow-modify user-read-playback-state user-modify-playback-state";
+const SCOPES: &str = "user-read-private user-read-recently-played user-top-read user-library-read user-library-modify playlist-read-private playlist-read-collaborative user-follow-read user-follow-modify playlist-modify-public user-read-playback-state user-modify-playback-state";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Session {

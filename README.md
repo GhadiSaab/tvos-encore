@@ -12,7 +12,7 @@ music (`tools/screenshots.sh`): no VM, no Spotify account, no network.
 ## Home
 
 Shelves of your music: what you played recently, your playlists, what's
-on repeat, your top artists, saved albums, new releases and podcasts. The focused tile
+on repeat, your top artists, saved albums and podcasts. The focused tile
 lifts and grows; the tab bar slides away as you scroll down and comes
 back when you go up. What plays is always one press away, top right.
 
@@ -35,7 +35,7 @@ from the controls focuses the bar: Left and Right seek ten seconds.
 ## Albums, playlists, artists, podcasts
 
 Each opens as a page with its picture's colours behind it: Play, Shuffle,
-the artist, Follow. Down goes to the songs; the header slides away as the
+Save to your library, the artist, Follow. Down goes to the songs; the header slides away as the
 list takes the screen. OK on a song plays the album or playlist from that
 song; Menu adds it to Up Next.
 
@@ -98,7 +98,12 @@ redirect URI:
 https://ghadisaab.github.io/tvos-encore/oauth-callback/
 ```
 
-The page there hands the code back to the TV on your home network. There
+The page there hands the code back to the TV on your home network.
+
+Encore uses only what Spotify's Web API allows apps in Development Mode
+since February 2026: an artist's popular songs come from search, saving
+and following go through `/me/library`, and Spotify lists the songs of
+your own playlists only (others still play). There
 is no client secret anywhere, and the refresh token stays on the TV.
 
 ## How it works

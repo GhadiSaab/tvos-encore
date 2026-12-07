@@ -705,34 +705,50 @@ impl Encore {
         }
     }
 
-    /// Like a song, or unlike it.
-    pub fn toggle_saved(&mut self, uri: &str) {
+    /// Put `item` in the library or take it out: Liked Songs for a song,
+    /// following for an artist, saved for the rest.
+    pub fn toggle_saved(&mut self, item: &Item) {
         if self.web_session.is_none() {
             return self.spotify_account();
         }
-        let now = !self.saved.get(uri).copied().unwrap_or(false);
-        self.saved.insert(uri.to_string(), now);
-        self.app.flash(if now { "Added to Liked Songs" } else { "Removed from Liked Songs" }, Tone::Success);
-        let (uri, id) = (uri.to_string(), uri.rsplit(':').next().unwrap_or_default().to_string());
+        let now = !self.saved.get(&item.uri).copied().unwrap_or(false);
+        self.saved.insert(item.uri.clone(), now);
+        let said = match (item.kind.as_str(), now) {
+            ("track", true) => "Added to Liked Songs".to_string(),
+            ("track", false) => "Removed from Liked Songs".to_string(),
+            ("artist", true) => format!("Following {}", item.title),
+            ("artist", false) => format!("Unfollowed {}", item.title),
+            (_, true) => "Saved to your library".to_string(),
+            (_, false) => "Removed from your library".to_string(),
+        };
+        self.app.flash(said, Tone::Success);
+        let uri = item.uri.clone();
         self.web(
-            move |api| api.set_saved(&id, now),
+            {
+                let uri = uri.clone();
+                move |api| api.set_saved(&uri, now)
+            },
             move |e, r| {
                 if let Err(err) = r {
-                    log::warn!("encore: Liked Songs: {err}");
+                    log::warn!("encore: the library: {err}");
                     e.saved.insert(uri, !now);
-                    e.app.flash("Liked Songs couldn't change", Tone::Warning);
+                    e.app.flash("Your library couldn't change", Tone::Warning);
                 }
             },
         );
     }
 
-    fn check_saved(&mut self, uri: &str) {
-        if !uri.starts_with("spotify:track:") || self.saved.contains_key(uri) {
+    /// Ask, once, whether `uri` is in the library.
+    pub fn check_saved(&mut self, uri: &str) {
+        if !uri.starts_with("spotify:") || self.saved.contains_key(uri) {
             return;
         }
-        let (uri, id) = (uri.to_string(), uri.rsplit(':').next().unwrap_or_default().to_string());
+        let uri = uri.to_string();
         self.web(
-            move |api| api.saved(&[&id]),
+            {
+                let uri = uri.clone();
+                move |api| api.saved(&[&uri])
+            },
             move |e, r| {
                 if let Some(saved) = r.ok().and_then(|v| v.first().copied()) {
                     e.saved.insert(uri, saved);

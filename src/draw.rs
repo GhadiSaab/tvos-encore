@@ -274,15 +274,21 @@ impl Encore {
         } else {
             ui.set_page_tint(kind_color(&header.kind).darker(0.5));
         }
-        ui.set_page_loading(d.loading);
+        let empty = d.data.as_ref().is_some_and(|x| x.tracks.is_empty() && x.albums.is_empty());
+        let note = match header.kind.as_str() {
+            _ if d.loading => "Loading…",
+            "playlist" if empty => "Spotify shows the songs of your own playlists only. Play starts this one all the same.",
+            "album" | "show" | "collection" | "artist" if empty => "Nothing here yet.",
+            _ => "",
+        };
+        ui.set_page_note(note.into());
         ui.set_page_on_list(d.on_list);
         ui.set_page_focus(d.focus as i32);
         let numbered = header.kind == "album" || (header.kind == "track" && d.data.as_ref().is_some_and(|x| !x.context_uri.is_empty()));
         ui.set_page_numbered(numbered);
         ui.set_page_albums_at(d.albums_at().map(|a| a as i32).unwrap_or(-1));
 
-        let liked = self.saved.get(&header.uri).copied().unwrap_or(false);
-        let following = d.data.as_ref().and_then(|x| x.following).unwrap_or(false);
+        let saved = self.saved.get(&header.uri).copied().unwrap_or(false);
         let icons = crate::Icons::get(&self.ui);
         let glyphs = crate::Glyphs::get(&self.ui);
         let buttons: Vec<(u64, crate::Button)> = d
@@ -292,12 +298,13 @@ impl Encore {
                 let (label, icon, filled) = match b {
                     Button::Play => ("Play", icons.get_play(), true),
                     Button::Shuffle => ("Shuffle", glyphs.get_shuffle(), false),
-                    Button::Like => (if liked { "Liked" } else { "Like" }, glyphs.get_heart(), liked),
+                    Button::Like if header.kind == "track" => (if saved { "Liked" } else { "Like" }, glyphs.get_heart(), saved),
+                    Button::Like => (if saved { "Saved" } else { "Save" }, glyphs.get_heart(), saved),
                     Button::Queue => ("Add to Up Next", glyphs.get_queue(), false),
                     Button::Album if header.kind == "episode" => ("Show", glyphs.get_album(), false),
                     Button::Album => ("Album", glyphs.get_album(), false),
                     Button::Artist => ("Artist", glyphs.get_person(), false),
-                    Button::Follow => (if following { "Following" } else { "Follow" }, glyphs.get_follow(), false),
+                    Button::Follow => (if saved { "Following" } else { "Follow" }, glyphs.get_follow(), saved),
                 };
                 (key((label, filled)), crate::Button { label: label.into(), icon, filled })
             })

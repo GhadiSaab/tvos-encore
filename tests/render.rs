@@ -125,7 +125,8 @@ fn a_page_plays_from_any_song_and_shuffles() {
     // An artist: top songs as a list, then their albums open.
     let (_, log) = render("artist-play", "artist-demo ok");
     assert!(log.contains(r#"Uris { uris: ["spotify:track:nightdrive""#), "{log}");
-    let (p, _) = render("artist-album", &format!("artist-demo{} ok", " down".repeat(7)));
+    // Down to the end: the last album.
+    let (p, _) = render("artist-album", &format!("artist-demo{} ok", " down".repeat(20)));
     assert_eq!(pixel(&p, 700, 470), FOCUS, "the album's Play button");
     // Back closes pages, one at a time.
     let (p, _) = render("album-back", "playing-demo back down ok back");

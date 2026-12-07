@@ -215,6 +215,9 @@ impl DetailPage {
             }
             _ => {
                 b.push(Button::Shuffle);
+                if signed_in && h.kind != "collection" {
+                    b.push(Button::Like);
+                }
                 if h.kind == "album" && !h.artist_uri.is_empty() {
                     b.push(Button::Artist);
                 }
@@ -340,6 +343,7 @@ impl Encore {
         }
         d.loading = true;
         let item = d.item.clone();
+        self.check_saved(&item.uri);
         let key = (item.uri.clone(), item.kind.clone());
         self.web(
             move |api| api.detail(&item),
@@ -353,7 +357,12 @@ impl Encore {
                 };
                 d.loading = false;
                 match r {
-                    Ok(data) => d.data = Some(data),
+                    Ok(data) => {
+                        // A link opened bare: its URI as Spotify names it.
+                        let uri = data.header.uri.clone();
+                        d.data = Some(data);
+                        e.check_saved(&uri);
+                    }
                     Err(err) => log::warn!("encore: a page: {err}"),
                 }
             },
@@ -626,31 +635,13 @@ impl Encore {
                 };
                 self.play(play, fallback, shuffle);
             }
-            Button::Like => self.toggle_saved(&h.uri),
+            Button::Like | Button::Follow => self.toggle_saved(&h),
             Button::Queue => self.add_to_queue(&h),
             Button::Album => {
                 let kind = if h.kind == "episode" { "show" } else { "album" };
                 self.open(Page::detail(Item { uri: h.album_uri.clone(), kind: kind.into(), ..Default::default() }));
             }
             Button::Artist => self.open(Page::detail(Item { uri: h.artist_uri.clone(), kind: "artist".into(), ..Default::default() })),
-            Button::Follow => {
-                let following = d.data.as_ref().and_then(|x| x.following).unwrap_or(false);
-                let id = h.id().to_string();
-                if let Some(Page::Detail(p)) = self.pages.last_mut() {
-                    if let Some(data) = p.data.as_mut() {
-                        data.following = Some(!following);
-                    }
-                }
-                self.app.flash(if following { format!("Unfollowed {}", h.title) } else { format!("Following {}", h.title) }, Tone::Success);
-                self.web(
-                    move |api| api.set_following(&id, !following),
-                    |_, r| {
-                        if let Err(err) = r {
-                            log::warn!("encore: following: {err}");
-                        }
-                    },
-                );
-            }
         }
     }
 
@@ -702,7 +693,7 @@ impl Encore {
                 5 => {
                     let uri = self.playing_uri();
                     if uri.starts_with("spotify:track:") {
-                        self.toggle_saved(&uri);
+                        self.toggle_saved(&Item { uri, kind: "track".into(), ..Default::default() });
                     }
                 }
                 _ => self.open(Page::Queue { focus: 0 }),

@@ -125,13 +125,6 @@ pub fn catalog() -> Catalog {
             item("show", "makers", "The Makers", "Workshop Media"),
             item("show", "longform", "Long Form", "Quiet Studio"),
         ],
-        new_releases: vec![
-            item("album", "tidelines", "Tidelines", "Leo & the Tide"),
-            item("album", "glasshouse", "Glasshouse", "The Lanterns"),
-            item("album", "afterglow", "Afterglow", "Ana Lima"),
-            item("album", "northstar", "North Star", "Kasa"),
-            item("album", "parallels", "Parallels", "Orbitals"),
-        ],
         loaded: true,
     }
 }
@@ -149,10 +142,9 @@ pub fn detail(i: &Item) -> Detail {
     let mut d = Detail { image_url: header.image_url.clone(), ..Default::default() };
     match i.kind.as_str() {
         "artist" => {
-            d.tracks = songs().into_iter().take(6).collect();
+            d.tracks = songs().into_iter().filter(|s| s.subtitle == "The Lanterns").collect();
             d.albums = catalog().albums;
-            d.meta = spotify::join_dot(&["Artist", "Indie Pop", "1.2M followers"]);
-            d.following = Some(true);
+            d.meta = spotify::join_dot(&["Artist", "Indie Pop"]);
         }
         "album" => {
             let names = ["Night Drive", "Neon Rain", "Paper Moon", "Overpass", "Glasshouse", "Last Train", "City Lights", "After Hours", "Home Again"];
@@ -164,7 +156,6 @@ pub fn detail(i: &Item) -> Detail {
             d.context_uri = header.uri.clone();
             header.artist_uri = "spotify:artist:lanterns".into();
             d.meta = spotify::join_dot(&["Album", "2025", "9 songs, 33 min"]);
-            d.description = "Encore Records".into();
         }
         "show" => {
             d.tracks = (1..=6)
@@ -285,6 +276,7 @@ pub fn step(e: &mut Encore, name: &str) -> bool {
             step(e, "playing-demo");
             e.pages.clear();
             e.open(Page::detail(item("artist", "lanterns", "The Lanterns", "Artist")));
+            e.saved.insert("spotify:artist:lanterns".into(), true);
         }
         "account-demo" => {
             e.status(running(Some(80)));
