@@ -35,6 +35,7 @@ pub struct Catalog {
     pub albums: Vec<Item>,
     pub artists: Vec<Item>,
     pub shows: Vec<Item>,
+    pub new_releases: Vec<Item>,
     pub loaded: bool,
 }
 
@@ -52,6 +53,7 @@ impl Catalog {
         add("On repeat", &self.top_tracks);
         add("Your top artists", &self.top_artists);
         add("Saved albums", &self.albums);
+        add("New releases", &self.new_releases);
         add("Podcasts", &self.shows);
         shelves
     }
@@ -103,6 +105,10 @@ pub struct Api {
     session: Session,
 }
 
+/// The most songs a page lists: enough for nearly every playlist, few
+/// enough to load in a moment.
+const MAX_LIST: usize = 500;
+
 fn joined<T>(r: std::thread::Result<Result<T, String>>) -> Result<T, String> {
     r.unwrap_or_else(|_| Err("a request panicked".into()))
 }
@@ -144,6 +150,7 @@ impl Api {
             let albums = s.spawn(|| self.page::<SavedAlbum>(&format!("{BASE}/me/albums?limit=50")));
             let artists = s.spawn(|| self.get::<FollowedArtists>(&format!("{BASE}/me/following?type=artist&limit=50")));
             let shows = s.spawn(|| self.page::<SavedShow>(&format!("{BASE}/me/shows?limit=50")));
+            let new_releases = s.spawn(|| self.get::<NewReleases>(&format!("{BASE}/browse/new-releases?limit=30")));
             let mut take = |name: &str, r: Result<Vec<Item>, String>| match r {
                 Ok(items) => items,
                 Err(err) => {
@@ -159,9 +166,10 @@ impl Api {
             c.albums = take("albums", joined(albums.join()).map(|p| p.into_iter().map(|a| a.album.into_item()).collect()));
             c.artists = take("followed artists", joined(artists.join()).map(|f| f.artists.items.into_iter().map(RawArtist::into_item).collect()));
             c.shows = take("shows", joined(shows.join()).map(|p| p.into_iter().map(|s| s.show.into_item()).collect()));
+            c.new_releases = take("new releases", joined(new_releases.join()).map(|n| n.albums.items.into_iter().flatten().map(RawAlbum::into_item).collect()));
         });
         // Nothing at all came: say so (signed out, offline).
-        if errors.len() == 7 {
+        if errors.len() == 8 {
             return Err(errors.swap_remove(0));
         }
         Ok(c)
@@ -175,6 +183,26 @@ impl Api {
 
     fn page<T: for<'de> Deserialize<'de>>(&self, url: &str) -> Result<Vec<T>, String> {
         self.get::<ApiPage<T>>(url).map(|p| p.items)
+    }
+
+    /// The rest of a list Spotify sends in pages, after `items` (its first
+    /// page): the other pages side by side, up to `MAX_LIST` in all.
+    fn rest<T: for<'de> Deserialize<'de> + Send>(&self, items: &mut Vec<T>, total: Option<u64>, step: usize, url: impl Fn(usize) -> String) {
+        let total = (total.unwrap_or(0) as usize).min(MAX_LIST);
+        let urls: Vec<String> = (items.len().max(1)..total).step_by(step).map(url).collect();
+        let pages: Vec<_> = std::thread::scope(|s| {
+            let running: Vec<_> = urls.iter().map(|u| s.spawn(move || self.page::<T>(u))).collect();
+            running.into_iter().map(|h| joined(h.join())).collect()
+        });
+        for page in pages {
+            match page {
+                Ok(page) => items.extend(page),
+                Err(err) => {
+                    log::warn!("encore: the rest of a list: {err}");
+                    break;
+                }
+            }
+        }
     }
 
     fn album_tracks(a: FullAlbum) -> (String, Vec<Item>) {
@@ -226,13 +254,17 @@ impl Api {
             }
             "playlist" => {
                 let p: FullPlaylist = self.get(&format!("{BASE}/playlists/{id}?additional_types=track,episode"))?;
-                let entries = p.tracks.or(p.items).map(|t| t.items).unwrap_or_default();
+                // Spotify renamed `tracks` `items`, the field and its address.
+                let field = if p.tracks.is_some() { "tracks" } else { "items" };
+                let first = p.tracks.or(p.items).unwrap_or_default();
+                let (total, mut entries) = (first.total, first.items);
+                self.rest(&mut entries, total, 100, |at| format!("{BASE}/playlists/{id}/{field}?limit=100&offset={at}&additional_types=track,episode"));
                 d.tracks = entries.into_iter().filter_map(|e| e.track.or(e.item)).filter_map(PlaylistTrack::into_item).collect();
                 let saves = p.followers.map(|f| f.total).unwrap_or(0);
                 let minutes = d.tracks.iter().map(|t| t.duration_ms).sum::<u64>() / 60_000;
                 let owner = p.owner.display_name;
                 let saves = if saves > 0 { format!("{} saves", thousands(saves)) } else { String::new() };
-                d.meta = join_dot(&["Playlist", &owner, &saves, &songs_and_minutes(d.tracks.len() as u64, minutes)]);
+                d.meta = join_dot(&["Playlist", &owner, &saves, &songs_and_minutes(total.unwrap_or(d.tracks.len() as u64), minutes)]);
                 d.description = strip_tags(&p.description);
                 d.header = Item {
                     uri: p.uri.clone(),
@@ -304,7 +336,9 @@ impl Api {
             }
             "collection" => {
                 let page: ApiPage<SavedTrack> = self.get(&format!("{BASE}/me/tracks?limit=50"))?;
-                d.tracks = page.items.into_iter().map(|s| s.track.into_item()).collect();
+                let mut saved = page.items;
+                self.rest(&mut saved, page.total, 50, |at| format!("{BASE}/me/tracks?limit=50&offset={at}"));
+                d.tracks = saved.into_iter().map(|s| s.track.into_item()).collect();
                 d.meta = join_dot(&["Playlist", &songs_and_minutes(page.total.unwrap_or(d.tracks.len() as u64), 0)]);
                 d.header = liked_songs();
             }
@@ -485,6 +519,12 @@ struct SearchResponse {
 struct RecentResponse {
     #[serde(default)]
     items: Vec<RecentEntry>,
+}
+
+#[derive(Deserialize)]
+struct NewReleases {
+    #[serde(default)]
+    albums: ApiPage<Option<RawAlbum>>,
 }
 
 #[derive(Deserialize)]

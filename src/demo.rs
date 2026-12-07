@@ -125,6 +125,13 @@ pub fn catalog() -> Catalog {
             item("show", "makers", "The Makers", "Workshop Media"),
             item("show", "longform", "Long Form", "Quiet Studio"),
         ],
+        new_releases: vec![
+            item("album", "tidelines", "Tidelines", "Leo & the Tide"),
+            item("album", "glasshouse", "Glasshouse", "The Lanterns"),
+            item("album", "afterglow", "Afterglow", "Ana Lima"),
+            item("album", "northstar", "North Star", "Kasa"),
+            item("album", "parallels", "Parallels", "Orbitals"),
+        ],
         loaded: true,
     }
 }

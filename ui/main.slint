@@ -719,45 +719,6 @@ export component EncoreWindow inherits Window {
         }
     }
 
-    // -- 2: pair once from a phone ----------------------------------------
-    if root.place == 2: Rectangle {
-        Rectangle {
-            x: 1180px;
-            y: 230px;
-            width: 560px;
-            height: 560px;
-            border-radius: 280px;
-            background: @radial-gradient(circle, #1DB95440 0%, #1DB95400 70%);
-            Icon {
-                x: (parent.width - self.width) / 2;
-                y: (parent.height - self.height) / 2;
-                data: Icons.phone;
-                size: 220px;
-                color: Ui.green;
-            }
-        }
-        Heading {
-            x: 96px;
-            y: 300px;
-            width: 1000px;
-            text: "Pick this TV once from your phone";
-        }
-        Body {
-            x: 96px;
-            y: 470px;
-            width: 960px;
-            text: "Open Spotify, tap the devices icon and choose “" + root.device-name + "”. After that, browse and play everything right here with the remote.";
-        }
-        ListRow {
-            x: 96px;
-            y: 700px;
-            width: 480px;
-            label: "Settings";
-            icon: Icons.gear;
-            focused: root.setup-focus == 0;
-        }
-    }
-
     // -- 3: browse ---------------------------------------------------------
     if root.place == 3: Rectangle {
         property <bool> bar-shown: root.on-bar || root.scroll == 0;
@@ -1026,6 +987,9 @@ export component EncoreWindow inherits Window {
                 size: 420px;
                 card: root.page-card;
                 grow-factor: 1.0;
+                // Its shadow would show at the top as the list rises.
+                opacity: page.list-up ? 0 : 1;
+                animate opacity { duration: Theme.row-scroll; easing: Theme.ease; }
             }
             VerticalLayout {
                 x: 580px;

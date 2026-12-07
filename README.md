@@ -12,7 +12,7 @@ music (`tools/screenshots.sh`): no VM, no Spotify account, no network.
 ## Home
 
 Shelves of your music: what you played recently, your playlists, what's
-on repeat, your top artists, saved albums and podcasts. The focused tile
+on repeat, your top artists, saved albums, new releases and podcasts. The focused tile
 lifts and grows; the tab bar slides away as you scroll down and comes
 back when you go up. What plays is always one press away, top right.
 

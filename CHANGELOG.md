@@ -7,7 +7,7 @@ A TV music app for Spotify, made for the remote.
 - A tab bar (Home, Search, Library, Settings) that slides away as you
   scroll, and what plays always one press away.
 - Home: shelves of recently played music, your playlists, what's on
-  repeat, top artists, saved albums and podcasts.
+  repeat, top artists, saved albums, new releases and podcasts.
 - Pages for albums, playlists, artists and podcasts over their cover's
   colours: Play, Shuffle, Follow, go to the artist; a song plays from
   there in its album or playlist.
@@ -16,7 +16,7 @@ A TV music app for Spotify, made for the remote.
 - Search across songs, artists, albums, playlists, podcasts and episodes,
   with recent searches; `open.spotify.com` links open their page.
 - Your library: Liked Songs, playlists, albums, followed artists,
-  podcasts.
+  podcasts. Long playlists and Liked Songs list up to 500 songs.
 - Playing starts from the TV once it has been picked from a phone a
   single time; music starts through the Web API in its context when the
   TV is the account's device, through Soloist alone otherwise.
