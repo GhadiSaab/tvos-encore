@@ -669,6 +669,22 @@ export component EncoreWindow inherits Window {
                 image-rendering: pixelated;
             }
         }
+        // No address for a phone: the screen's other half is a soft glow.
+        if root.url == "": Rectangle {
+            x: 1224px;
+            y: 180px;
+            width: 600px;
+            height: 600px;
+            border-radius: 300px;
+            background: @radial-gradient(circle, #1DB95448 0%, #1DB95400 70%);
+            Icon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                data: Icons.music;
+                size: 200px;
+                color: #1DB954;
+            }
+        }
         if root.url != "": Text {
             x: 1264px;
             y: 750px;
