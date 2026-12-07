@@ -1,0 +1,16 @@
+[package]
+name = "encore-pulse"
+description = "A minimal libpulse.so.0 for Spotify Soloist: its sound goes to Encore, which hands it to the TV OS player"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+publish = false
+
+[lib]
+# Loaded by Soloist as libpulse.so.0 (dlopen); rlib for the tests, which
+# call the same functions in-process.
+name = "pulse"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+libc = "0.2"
