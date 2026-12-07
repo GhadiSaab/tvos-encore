@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.2] - 2026-12-08
+
+- Setting up without an address for a phone, the screen's other half
+  has a soft glow instead of nothing.
+- Checked on TV OS in QEMU from the release package: the key from the
+  phone page, Soloist's download from Spotify, Home, the keyboard and
+  Settings.
+
 ## [0.3.1] - 2026-12-08
 
 Follows Spotify's Web API as it is for apps since February 2026.
@@ -73,3 +81,4 @@ A TV music app for Spotify, made for the remote.
 [0.3.0]: https://github.com/GhadiSaab/tvos-encore/releases/tag/v0.3.0
 [0.1.0]: https://github.com/GhadiSaab/tvos-encore/releases/tag/v0.1.0
 [0.3.1]: https://github.com/GhadiSaab/tvos-encore/releases/tag/v0.3.1
+[0.3.2]: https://github.com/GhadiSaab/tvos-encore/releases/tag/v0.3.2
