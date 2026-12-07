@@ -1,86 +1,110 @@
-//! Encore: the TV as a Spotify Connect speaker (decision 0034 in TV OS).
-//! Spotify's Soloist plays; Encore downloads and runs it, hands its sound
-//! to TV OS's audio stream, and is its screen: setting up, what plays,
-//! the controls.
+//! Encore: Spotify on TV OS (decision 0034 in TV OS).
+//!
+//! Spotify's Soloist plays: Encore downloads and runs it, hands its sound
+//! to TV OS's audio stream and is its screen. Around it, a TV music app on
+//! Spotify's Web API: Home, Search, the library, albums, playlists,
+//! artists and podcasts, Now Playing and Up Next.
+//!
+//! - `main.rs`: Encore's state, Soloist, the Web API and pictures.
+//! - `nav.rs`: the pages and what the remote does on them.
+//! - `draw.rs`: the state on screen, changing only what changed.
+//! - `images.rs`: covers, fetched and decoded off the UI thread.
+//! - `demo.rs`: made-up states for headless screenshots and tests.
 
 mod demo;
+mod draw;
+mod images;
+mod nav;
 
-use slint::{ComponentHandle, ModelRc, Rgb8Pixel, SharedPixelBuffer, VecModel};
+use images::{Images, Size};
+use nav::{Grid, Page, Tab};
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
-use tvos_app::{Action, AudioEvent, Event, TextRequest, Tone};
+use tvos_app::{AudioEvent, Event, TextRequest, Tone};
 use tvos_encore::audio::{self, SinkCall};
-use tvos_encore::catalog::{self, Item as CatalogItem, Library};
-use tvos_encore::manager::{self, Ask, Config, Manager, Paths, Status};
+use tvos_encore::catalog::{self, Item, Library};
+use tvos_encore::manager::{self, Ask, Config, Manager, Status};
+use tvos_encore::oauth;
 use tvos_encore::setup;
-use tvos_encore::soloist::{clock, Command, Playback, Repeat};
+use tvos_encore::soloist::{Command, Playback};
+use tvos_encore::spotify::{self, Catalog, Play, Shelf};
 use tvos_encore::ws::{self, News};
 
 slint::include_modules!();
 
-/// The screens (`place` in the UI).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Place {
-    Setup = 0,
-    Status = 1,
-    Waiting = 2,
-    Home = 3,
-    Playing = 4,
-    Detail = 5,
-    Queue = 6,
-    Link = 7,
-    Settings = 8,
+const SEARCHES_KEY: &str = "recent-searches";
+
+/// Search: what was asked, what came, what was asked before.
+#[derive(Default)]
+pub struct Search {
+    pub query: String,
+    pub results: Vec<Shelf>,
+    pub searching: bool,
+    pub error: String,
+    pub history: Vec<String>,
 }
 
+/// The system keyboard, open for one of these.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum View {
-    Home,
-    Playing,
-    Detail,
-    Queue,
-    Link,
+pub enum Input {
+    Key,
+    Name,
+    Search,
+    ClientId,
 }
-
-/// The controls under the progress bar, left to right.
-const CONTROLS: usize = 6;
-const PLAY: usize = 2;
 
 pub struct Encore {
     pub app: tvos_app::App,
     pub ui: EncoreWindow,
-    pub paths: Paths,
     pub device_name: String,
+
+    // Soloist.
     pub manager: Option<Manager>,
     pub status: Status,
     pub client: Option<ws::Client>,
     pub playback: Playback,
     pub audio: Option<audio::Server>,
-    pub page: Option<setup::Page>,
-    /// The setup page's address, shown as a QR code.
+    /// The setup page for the phone, and its address.
+    pub setup_page: Option<setup::Page>,
     pub url: String,
-    pub settings: bool,
-    pub view: View,
-    pub library: Library,
-    pub detail: Option<CatalogItem>,
-    pub images: HashMap<String, slint::Image>,
-    pub fetching_images: HashSet<String>,
     /// Setting a new key while one works.
     pub changing_key: bool,
-    pub focus: usize,
-    pub cover_url: String,
-    pub cover: Option<slint::Image>,
-    pub key_input: Option<u32>,
-    pub name_input: Option<u32>,
-    pub link_input: Option<u32>,
-    pub link_error: String,
-    /// Forget the account: asked once, done on the second OK.
-    pub confirm_forget: bool,
     pub warned: bool,
+
+    // Music.
+    pub recent: Library,
+    pub catalog: Catalog,
+    pub catalog_loading: bool,
+    pub catalog_error: String,
+    pub search: Search,
+    /// Songs in Liked Songs, as far as Encore knows.
+    pub saved: HashMap<String, bool>,
+    pub images: Images,
+
+    // Where the viewer is.
+    pub tab: Tab,
+    pub on_bar: bool,
+    pub bar_focus: usize,
+    /// Home, Search and Library each keep their place.
+    pub grids: [Grid; 3],
+    pub settings_focus: usize,
+    pub confirm_forget: bool,
+    /// Pages over the tabs, the top one on screen.
+    pub pages: Vec<Page>,
+
+    // Spotify's Web API.
+    pub web_session: Option<oauth::Session>,
+    pub oauth_flow: Option<oauth::Flow>,
+    pub account_url: String,
+    pub client_id: String,
+    pub input: Option<(u32, Input)>,
+
     /// The clock positions are read at: the wall clock, or, headless, a
     /// fixed one.
     pub now_ms: Option<f64>,
+    pub view: draw::View,
 }
 
 thread_local! {
@@ -99,7 +123,12 @@ fn with(f: impl FnOnce(&mut Encore)) {
 
 /// Run `f` on the UI thread.
 fn post(f: impl FnOnce(&mut Encore) + Send + 'static) {
-    let _ = slint::invoke_from_event_loop(move || with(f));
+    let _ = slint::invoke_from_event_loop(move || {
+        with(|e| {
+            f(e);
+            e.draw();
+        })
+    });
 }
 
 /// The name phones show: the box's, or "TV".
@@ -122,49 +151,59 @@ fn main() {
     let ui = EncoreWindow::new().expect("the window");
     ui.set_reduce_motion(app.preferences().reduce_motion);
     let data = app.data_dir().to_path_buf();
-    let device_name = app.local_storage().get_string("device-name").ok().flatten().filter(|n| !n.trim().is_empty()).unwrap_or_else(default_name);
-    let library = match app.local_storage().get_json::<Library>(catalog::RECENT_KEY) {
-        Ok(Some(library)) => library,
-        Ok(None) => Library::default(),
-        Err(err) => {
-            log::warn!("encore: recent music couldn't be read: {err}");
-            Library::default()
-        }
-    };
-    let headless = tvos_app::headless();
+    let store = app.local_storage();
+    let device_name = store.get_string("device-name").ok().flatten().filter(|n| !n.trim().is_empty()).unwrap_or_else(default_name);
+    let recent = store.get_json::<Library>(catalog::RECENT_KEY).ok().flatten().unwrap_or_default();
+    let history = store.get_json::<Vec<String>>(SEARCHES_KEY).ok().flatten().unwrap_or_default();
+    let client_id = store
+        .get_string(oauth::CLIENT_ID_KEY)
+        .ok()
+        .flatten()
+        .filter(|id| !id.trim().is_empty())
+        .unwrap_or_else(|| option_env!("ENCORE_SPOTIFY_CLIENT_ID").unwrap_or_default().into());
+    let web_session = store.get_json::<oauth::Session>(oauth::SESSION_KEY).unwrap_or_else(|err| {
+        log::warn!("encore: the Spotify account couldn't be read: {err}");
+        None
+    });
+    let view = draw::View::new(&ui);
     let encore = Encore {
         app: app.clone(),
         ui: ui.clone_strong(),
-        paths: Paths::new(&data, &builds_dir()),
         device_name,
         manager: None,
         status: Status::NeedKey,
         client: None,
         playback: Playback::default(),
         audio: None,
-        page: None,
+        setup_page: None,
         url: String::new(),
-        settings: false,
-        view: View::Home,
-        library,
-        detail: None,
-        images: HashMap::new(),
-        fetching_images: HashSet::new(),
         changing_key: false,
-        focus: 0,
-        cover_url: String::new(),
-        cover: None,
-        key_input: None,
-        name_input: None,
-        link_input: None,
-        link_error: String::new(),
-        confirm_forget: false,
         warned: false,
+        recent,
+        catalog: Catalog::default(),
+        catalog_loading: false,
+        catalog_error: String::new(),
+        search: Search { history, ..Default::default() },
+        saved: HashMap::new(),
+        images: Images::default(),
+        tab: Tab::Home,
+        on_bar: true,
+        bar_focus: 0,
+        grids: Default::default(),
+        settings_focus: 0,
+        confirm_forget: false,
+        pages: Vec::new(),
+        web_session,
+        oauth_flow: None,
+        account_url: String::new(),
+        client_id,
+        input: None,
         now_ms: None,
+        view,
     };
     ENCORE.with(|e| *e.borrow_mut() = Some(encore));
 
-    if headless {
+    if tvos_app::headless() {
         // No Soloist, no network: the screens, with made-up states
         // (src/demo.rs).
         with(|e| {
@@ -175,22 +214,26 @@ fn main() {
         });
         app.on_script_step(|step| {
             let mut handled = false;
-            with(|e| handled = demo::step(e, step));
+            with(|e| {
+                handled = demo::step(e, step);
+                e.draw();
+            });
             handled
         });
     } else {
         with(|e| e.start_soloist(&data));
     }
 
-    app.on_event(|event| with(|e| e.event(event)));
-    let ticker = slint::Timer::default();
-    ticker.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(500), || {
+    app.on_event(|event| {
         with(|e| {
-            if e.place() == Place::Playing {
-                e.draw_position();
-            }
+            e.event(event);
+            e.draw();
         })
     });
+    // Where the song is, twice a second, while it shows.
+    let ticker = slint::Timer::default();
+    ticker.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(500), || with(|e| e.draw_position()));
+    with(|e| e.draw());
     ui.show().expect("show the window");
     if let Err(e) = app.run() {
         eprintln!("tvos-encore: {e}");
@@ -199,6 +242,8 @@ fn main() {
 }
 
 impl Encore {
+    // -- Soloist ---------------------------------------------------------
+
     fn start_soloist(&mut self, data: &std::path::Path) {
         // The bridge's socket: short, for a Unix socket's path.
         let socket = data.join("run/pulse.sock");
@@ -224,20 +269,20 @@ impl Encore {
 
     fn shutdown(&mut self) {
         self.client = None;
-        self.page = None;
+        self.setup_page = None;
         if let Some(mut m) = self.manager.take() {
             m.stop();
         }
         self.audio = None;
     }
 
-    fn ask(&self, a: Ask) {
+    pub fn ask(&self, a: Ask) {
         if let Some(m) = &self.manager {
             m.ask(a);
         }
     }
 
-    fn send(&self, c: Command) {
+    pub fn send(&self, c: Command) {
         log::info!("encore: {c:?}");
         if let Some(cl) = &self.client {
             cl.send(c);
@@ -271,24 +316,25 @@ impl Encore {
         let setting_up = s == Status::NeedKey;
         self.status = s;
         if setting_up {
-            self.open_page();
+            self.open_setup_page();
         } else if !self.changing_key {
-            self.page = None;
+            self.setup_page = None;
         }
-        self.focus = 0;
-        self.draw();
+        if matches!(self.status, Status::Running { .. }) && !self.catalog.loaded {
+            self.load_catalog();
+        }
     }
 
     /// Serve the setup page (a real run only).
-    fn open_page(&mut self) {
-        if self.page.is_some() || tvos_app::headless() {
+    fn open_setup_page(&mut self) {
+        if self.setup_page.is_some() || tvos_app::headless() {
             return;
         }
         self.url.clear();
         match setup::Page::serve(&self.device_name, |key| post(move |e| e.key(key))) {
             Ok(Some(p)) => {
                 self.url = p.url().to_string();
-                self.page = Some(p);
+                self.setup_page = Some(p);
             }
             Ok(None) => {}
             Err(err) => log::error!("encore: the setup page: {err}"),
@@ -302,7 +348,7 @@ impl Encore {
             return;
         }
         self.changing_key = false;
-        self.page = None;
+        self.setup_page = None;
         self.app.flash("Key saved", Tone::Success);
         self.ask(Ask::Key(key));
     }
@@ -310,101 +356,51 @@ impl Encore {
     pub fn news(&mut self, n: News) {
         match n {
             News::Connected => {
+                self.send(Command::GetAuthState);
                 self.send(Command::GetState);
                 self.send(Command::GetQueue(50));
             }
             News::Event(ev) => {
+                use tvos_encore::soloist::Event as E;
                 let had_track = self.playback.has_track();
-                let item_may_change = matches!(ev, tvos_encore::soloist::Event::PlaybackState { .. } | tvos_encore::soloist::Event::TrackChanged { .. });
-                let queue_may_change = matches!(ev, tvos_encore::soloist::Event::TrackChanged { .. });
-                if self.playback.apply(ev) {
-                    if item_may_change {
-                        self.remember_playing();
-                    }
-                    if !had_track && self.playback.has_track() && self.view == View::Home {
-                        self.view = View::Playing;
-                    }
-                    if queue_may_change {
-                        self.send(Command::GetQueue(50));
-                    }
-                    self.fetch_cover();
-                    self.draw();
+                let old_uri = self.playing_uri();
+                let new_queue = matches!(ev, E::TrackChanged { .. } | E::ContextChanged { .. });
+                if !self.playback.apply(ev) {
+                    return;
+                }
+                let uri = self.playing_uri();
+                if uri != old_uri {
+                    self.remember_playing();
+                    self.check_saved(&uri);
+                }
+                if new_queue {
+                    self.send(Command::GetQueue(50));
+                }
+                // A phone picked the TV: show what plays, unless the
+                // viewer is somewhere in the app.
+                if !had_track && self.playback.has_track() && self.pages.is_empty() && self.on_bar {
+                    self.open(Page::now_playing());
+                }
+                if !self.playback.has_track() {
+                    self.pages.retain(|p| !matches!(p, Page::NowPlaying { .. } | Page::Queue { .. }));
                 }
             }
             News::Disconnected(why) => log::warn!("encore: Soloist's WebSocket: {why}"),
         }
     }
 
-    /// Get the cover of what plays, if it changed.
-    fn fetch_cover(&mut self) {
-        let url = self.playback.item.as_ref().and_then(|i| i.cover("large")).unwrap_or_default().to_string();
-        if url == self.cover_url {
-            return;
-        }
-        self.cover_url = url.clone();
-        self.cover = self.images.get(&url).cloned();
-        if url.is_empty() {
-            return;
-        }
-        self.fetch_image(&url);
-    }
-
-    fn fetch_image(&mut self, url: &str) {
-        if url.is_empty() || tvos_app::headless() || self.images.contains_key(url) || !self.fetching_images.insert(url.to_string()) {
-            return;
-        }
-        let url = url.to_string();
-        std::thread::spawn(move || {
-            let pixels = tvos_http::Client::default().get(&url, &Vec::new(), 8 << 20).map_err(|e| e.to_string()).and_then(|b| decode_cover(&b));
-            match pixels {
-                Ok(p) => post(move |e| {
-                    e.fetching_images.remove(&url);
-                    let image = slint::Image::from_rgb8(p);
-                    e.images.insert(url.clone(), image.clone());
-                    if e.cover_url == url {
-                        e.cover = Some(image);
-                    }
-                    e.draw();
-                }),
-                Err(err) => {
-                    log::warn!("encore: a cover: {err}");
-                    post(move |e| {
-                        e.fetching_images.remove(&url);
-                    });
-                }
-            }
-        });
-    }
-
-    pub fn place(&self) -> Place {
-        if self.changing_key {
-            return Place::Setup;
-        }
-        match self.status {
-            Status::NeedKey => Place::Setup,
-            Status::Running { .. } if self.settings => Place::Settings,
-            Status::Running { .. } if !self.playback.active => Place::Waiting,
-            Status::Running { .. } => match self.view {
-                View::Home => Place::Home,
-                View::Playing => Place::Playing,
-                View::Detail => Place::Detail,
-                View::Queue => Place::Queue,
-                View::Link => Place::Link,
-            },
-            _ => Place::Status,
-        }
+    pub fn playing_uri(&self) -> String {
+        self.playback.item.as_ref().map(|i| i.uri.clone()).unwrap_or_default()
     }
 
     fn remember_playing(&mut self) {
-        let Some(item) = self.playback.item.as_ref().and_then(CatalogItem::from_entity) else {
+        let Some(item) = self.playback.item.as_ref().and_then(Item::from_entity) else {
             return;
         };
-        let image = item.image_url.clone();
-        self.library.remember(item);
-        if let Err(err) = self.app.local_storage().set_json(catalog::RECENT_KEY, &self.library) {
+        self.recent.remember(item);
+        if let Err(err) = self.app.local_storage().set_json(catalog::RECENT_KEY, &self.recent) {
             log::warn!("encore: recent music couldn't be saved: {err}");
         }
-        self.fetch_image(&image);
     }
 
     fn event(&mut self, event: Event) {
@@ -421,481 +417,398 @@ impl Encore {
                 self.app.flash(err, Tone::Warning);
                 self.send(Command::Pause);
             }
-            Event::TextEntered { id, text } => self.text(id, text),
+            Event::TextEntered { id, text } => self.text_entered(id, text),
             Event::Stop => self.shutdown(),
             _ => {}
         }
     }
 
-    fn text(&mut self, id: u32, text: Option<String>) {
-        if Some(id) == self.key_input {
-            self.key_input = None;
-            if let Some(k) = text {
-                self.key(k);
-            }
-        } else if Some(id) == self.name_input {
-            self.name_input = None;
-            let Some(name) = text.map(|t| t.trim().to_string()) else { return };
-            let name = if name.is_empty() { default_name() } else { name };
-            if name != self.device_name {
-                let _ = self.app.local_storage().set("device-name", name.as_bytes());
-                self.device_name = name.clone();
-                self.ask(Ask::Rename(name));
-                self.draw();
-            }
-        } else if Some(id) == self.link_input {
-            self.link_input = None;
-            let Some(link) = text else { return };
-            match catalog::spotify_uri(&link) {
-                Ok(uri) => {
-                    self.link_error.clear();
-                    self.open_detail(CatalogItem::from_uri(uri));
-                }
-                Err(err) => {
-                    self.link_error = err;
-                    self.draw();
-                }
-            }
-        }
+    // -- The keyboard ----------------------------------------------------
+
+    fn keyboard(&mut self, input: Input, request: TextRequest) {
+        let id = self.app.text_input(request);
+        self.input = Some((id, input));
     }
 
-    fn action(&mut self, a: Action) {
-        let place = self.place();
-        // The media keys, wherever Encore is.
-        match a {
-            Action::PlayPause => return self.play_pause(),
-            Action::Play => return self.send(Command::Play),
-            Action::Pause => return self.send(Command::Pause),
-            Action::FastForward => return self.send(Command::SkipNext),
-            Action::Rewind => return self.send(Command::SkipPrev),
-            _ => {}
-        }
-        match (place, a) {
-            (Place::Settings, Action::Back) => {
-                self.settings = false;
-                self.confirm_forget = false;
-                self.focus = 0;
-            }
-            (Place::Setup, Action::Back) if self.changing_key => {
-                self.changing_key = false;
-                self.page = None;
-                self.focus = 0;
-            }
-            (Place::Home, Action::Back) | (Place::Waiting, Action::Back) | (Place::Setup, Action::Back) => return self.app.close(),
-            (Place::Playing | Place::Detail | Place::Queue | Place::Link, Action::Back) => {
-                self.view = View::Home;
-                self.focus = 0;
-            }
-            (Place::Status, Action::Back) => return self.app.close(),
-            (Place::Setup, Action::Ok) => self.type_key(),
-            (Place::Status, Action::Ok) => match self.status {
-                Status::BadKey => self.change_key(),
-                Status::Failed(_) => self.ask(Ask::Retry),
-                _ => {}
+    pub fn type_key(&mut self) {
+        self.keyboard(
+            Input::Key,
+            TextRequest {
+                title: "Soloist key".into(),
+                subtitle: "From Spotify for Developers".into(),
+                secret: true,
+                min_len: 8,
+                max_len: 512,
+                done_label: "Save".into(),
+                ..Default::default()
             },
-            (Place::Waiting, Action::Ok) => self.open_settings(),
-            (Place::Home, Action::Left) => self.focus = self.focus.saturating_sub(1),
-            (Place::Home, Action::Right) => self.focus = (self.focus + 1).min(self.home_items().saturating_sub(1)),
-            (Place::Home, Action::Up) => self.focus = self.focus.saturating_sub(4),
-            (Place::Home, Action::Down) => self.focus = (self.focus + 4).min(self.home_items().saturating_sub(1)),
-            (Place::Home, Action::Ok) => self.home_action(),
-            (Place::Link, Action::Ok) => self.type_link(),
-            (Place::Detail, Action::Left) => self.focus = 0,
-            (Place::Detail, Action::Right) if self.can_queue_detail() => self.focus = 1,
-            (Place::Detail, Action::Ok) => self.detail_action(),
-            (Place::Queue, Action::Up) => self.focus = self.focus.saturating_sub(1),
-            (Place::Queue, Action::Down) => self.focus = (self.focus + 1).min(self.playback.upcoming.len().saturating_sub(1)),
-            (Place::Queue, Action::Ok) => {
-                if let Some(item) = self.playback.upcoming.get(self.focus).and_then(|entry| CatalogItem::from_entity(&entry.item)) {
-                    self.open_detail(item);
-                }
-            }
-            (Place::Playing, Action::Left) => self.focus = self.focus.saturating_sub(1),
-            (Place::Playing, Action::Right) => self.focus = (self.focus + 1).min(CONTROLS - 1),
-            (Place::Playing, Action::Ok) => self.control(),
-            (Place::Settings, Action::Up) => {
-                self.focus = self.focus.saturating_sub(1);
-                self.confirm_forget = false;
-            }
-            (Place::Settings, Action::Down) => {
-                self.focus = (self.focus + 1).min(self.setting_rows().len() - 1);
-                self.confirm_forget = false;
-            }
-            (Place::Settings, Action::Ok) => self.setting(),
-            _ => return,
-        }
-        self.draw();
+        );
     }
 
-    fn play_pause(&mut self) {
-        self.send(if self.playback.playing() { Command::Pause } else { Command::Play });
+    pub fn type_search(&mut self) {
+        self.keyboard(
+            Input::Search,
+            TextRequest {
+                title: "Search Spotify or paste a link".into(),
+                subtitle: "Songs, artists, albums, playlists and podcasts".into(),
+                initial: self.search.query.clone(),
+                min_len: 1,
+                max_len: 512,
+                done_label: "Search".into(),
+                ..Default::default()
+            },
+        );
     }
 
-    fn home_items(&self) -> usize {
-        4 + self.library.recent.len().min(4)
+    pub fn type_name(&mut self) {
+        self.keyboard(
+            Input::Name,
+            TextRequest {
+                title: "Name on Spotify".into(),
+                subtitle: "What phones show".into(),
+                initial: self.device_name.clone(),
+                max_len: 64,
+                done_label: "Save".into(),
+                empty_hint: "Empty: this TV's own name".into(),
+                ..Default::default()
+            },
+        );
     }
 
-    fn home_action(&mut self) {
-        match self.focus {
-            0 => {
-                self.view = View::Link;
-                self.link_error.clear();
-                self.focus = 0;
-            }
-            1 => {
-                self.view = View::Queue;
-                self.focus = 0;
-            }
-            2 if self.playback.has_track() => {
-                self.view = View::Playing;
-                self.focus = PLAY;
-            }
-            2 => {}
-            3 => self.open_settings(),
-            n => {
-                if let Some(item) = self.library.recent.get(n - 4).cloned() {
-                    self.open_detail(item);
-                }
-            }
-        }
-    }
-
-    fn open_detail(&mut self, item: CatalogItem) {
-        self.fetch_image(&item.image_url);
-        self.detail = Some(item);
-        self.view = View::Detail;
-        self.focus = 0;
-    }
-
-    fn can_queue_detail(&self) -> bool {
-        self.detail.as_ref().is_some_and(|item| matches!(item.kind.as_str(), "track" | "episode"))
-    }
-
-    fn detail_action(&mut self) {
-        let Some(item) = self.detail.clone() else { return };
-        if item.uri.is_empty() {
-            self.app.flash("This item has no Spotify address", Tone::Warning);
+    pub fn text_entered(&mut self, id: u32, text: Option<String>) {
+        let Some((asked, input)) = self.input else { return };
+        if asked != id {
             return;
         }
-        match self.focus {
-            0 => {
-                self.send(Command::PlayUri(item.uri));
-                self.view = View::Playing;
-                self.focus = PLAY;
-                self.app.flash("Playing on this TV", Tone::Success);
+        self.input = None;
+        let Some(text) = text else { return };
+        match input {
+            Input::Key => self.key(text),
+            Input::Name => {
+                let name = text.trim().to_string();
+                let name = if name.is_empty() { default_name() } else { name };
+                if name != self.device_name {
+                    let _ = self.app.local_storage().set("device-name", name.as_bytes());
+                    self.device_name = name.clone();
+                    self.ask(Ask::Rename(name));
+                }
             }
-            1 if self.can_queue_detail() => {
-                self.send(Command::AddToQueue(item.uri));
-                self.app.flash("Added to the queue", Tone::Success);
-            }
-            _ => {}
-        }
-    }
-
-    fn control(&mut self) {
-        match self.focus {
-            0 => self.send(Command::SetShuffle(!self.playback.shuffle)),
-            1 => self.send(Command::SkipPrev),
-            PLAY => self.play_pause(),
-            3 => self.send(Command::SkipNext),
-            4 => self.send(Command::SetRepeat(Repeat::parse(&self.playback.repeat).next())),
-            _ => self.open_settings(),
-        }
-    }
-
-    fn open_settings(&mut self) {
-        self.settings = true;
-        self.confirm_forget = false;
-        self.focus = 0;
-    }
-
-    fn type_key(&mut self) {
-        let id = self.app.text_input(TextRequest {
-            title: "Soloist key".into(),
-            subtitle: "From Spotify for Developers".into(),
-            secret: true,
-            min_len: 8,
-            max_len: 512,
-            done_label: "Save".into(),
-            ..Default::default()
-        });
-        self.key_input = Some(id);
-    }
-
-    fn type_link(&mut self) {
-        let id = self.app.text_input(TextRequest {
-            title: "Spotify link or URI".into(),
-            subtitle: "Paste a track, album, playlist, artist, show or episode".into(),
-            layout: tvos_app::TextLayout::Address,
-            min_len: 8,
-            max_len: 512,
-            done_label: "Open".into(),
-            ..Default::default()
-        });
-        self.link_input = Some(id);
-    }
-
-    fn change_key(&mut self) {
-        self.changing_key = true;
-        self.settings = false;
-        self.focus = 0;
-        self.open_page();
-    }
-
-    pub fn setting_rows(&self) -> Vec<SettingRow> {
-        let row = |label: &str, value: &str, description: &str, icon: slint::SharedString, kind: i32, tone: i32| SettingRow {
-            label: label.into(),
-            value: value.into(),
-            description: description.into(),
-            icon,
-            kind,
-            tone,
-            ..Default::default()
-        };
-        let icons = Icons::get(&self.ui);
-        vec![
-            row("Name on Spotify", &self.device_name, "What phones show in their list of devices", icons.get_tv(), 0, 0),
-            row("Soloist key", "Set", "Set a new key, from your phone or with the remote", icons.get_keyboard(), 0, 0),
-            if self.confirm_forget {
-                row("Press OK again to forget", "", "The key and the account go; setting up starts over", icons.get_alert(), 0, 3)
-            } else {
-                row("Forget the account", "", "The key and the account go; setting up starts over", icons.get_alert(), 0, 3)
+            Input::Search => match catalog::spotify_uri(&text) {
+                Ok(uri) => self.open(Page::detail(Item::from_uri(uri))),
+                Err(_) => self.run_search(&text),
             },
-        ]
+            Input::ClientId => {
+                let client_id = text.trim().to_string();
+                if client_id.is_empty() {
+                    return;
+                }
+                if let Err(err) = self.app.local_storage().set(oauth::CLIENT_ID_KEY, client_id.as_bytes()) {
+                    log::warn!("encore: the client ID couldn't be saved: {err}");
+                }
+                self.client_id = client_id;
+                self.start_sign_in();
+            }
+        }
     }
 
-    fn setting(&mut self) {
-        match self.focus {
-            0 => {
-                let id = self.app.text_input(TextRequest {
-                    title: "Name on Spotify".into(),
-                    subtitle: "What phones show".into(),
-                    initial: self.device_name.clone(),
-                    max_len: 64,
-                    done_label: "Save".into(),
-                    empty_hint: "Empty: this TV's own name".into(),
+    // -- Setting up and settings ----------------------------------------
+
+    pub fn change_key(&mut self) {
+        self.changing_key = true;
+        self.open_setup_page();
+    }
+
+    pub fn forget(&mut self) {
+        self.confirm_forget = false;
+        self.app.flash("The account was forgotten", Tone::Info);
+        self.recent = Library::default();
+        self.catalog = Catalog::default();
+        self.search = Search::default();
+        self.web_session = None;
+        self.pages.clear();
+        self.images.clear();
+        self.tab = Tab::Home;
+        self.on_bar = true;
+        self.bar_focus = 0;
+        let store = self.app.local_storage();
+        for key in [catalog::RECENT_KEY, oauth::SESSION_KEY, SEARCHES_KEY] {
+            if let Err(err) = store.remove(key) {
+                log::warn!("encore: {key} couldn't be removed: {err}");
+            }
+        }
+        self.ask(Ask::Forget);
+        if self.manager.is_none() {
+            // Headless: nothing else will say so.
+            self.status(Status::NeedKey);
+        }
+    }
+
+    // -- Spotify's Web API ---------------------------------------------
+
+    /// Sign in, or out.
+    pub fn spotify_account(&mut self) {
+        if self.web_session.take().is_some() {
+            self.catalog = Catalog::default();
+            self.search.results.clear();
+            if let Err(err) = self.app.local_storage().remove(oauth::SESSION_KEY) {
+                log::warn!("encore: the sign-out couldn't be saved: {err}");
+            }
+            self.app.flash("Signed out of Spotify", Tone::Info);
+            return;
+        }
+        if self.client_id.trim().is_empty() {
+            self.keyboard(
+                Input::ClientId,
+                TextRequest {
+                    title: "Spotify Web API client ID".into(),
+                    subtitle: "The public ID of your Encore app on Spotify for Developers".into(),
+                    max_len: 128,
+                    done_label: "Continue".into(),
                     ..Default::default()
-                });
-                self.name_input = Some(id);
+                },
+            );
+            return;
+        }
+        self.start_sign_in();
+    }
+
+    fn start_sign_in(&mut self) {
+        match oauth::Flow::start(self.client_id.trim(), |code| post(move |e| e.oauth_code(code))) {
+            Ok(Some(flow)) => {
+                self.account_url = flow.authorization_url().to_string();
+                self.oauth_flow = Some(flow);
+                self.open(Page::Account);
             }
-            1 => self.change_key(),
-            _ if self.confirm_forget => {
-                self.confirm_forget = false;
-                self.settings = false;
-                self.app.flash("The account was forgotten", Tone::Info);
-                self.library = Library::default();
-                self.detail = None;
-                self.images.clear();
-                if let Err(err) = self.app.local_storage().remove(catalog::RECENT_KEY) {
-                    log::warn!("encore: recent music couldn't be removed: {err}");
-                }
-                self.ask(Ask::Forget);
-                if self.manager.is_none() {
-                    // Headless: nothing else will say so.
-                    self.status(Status::NeedKey);
-                }
+            Ok(None) => self.app.flash("Signing in needs the TV on your home network", Tone::Warning),
+            Err(err) => {
+                log::warn!("encore: Spotify sign-in couldn't start: {err}");
+                self.app.flash("Spotify sign-in couldn't start", Tone::Warning);
             }
-            _ => self.confirm_forget = true,
         }
     }
 
-    fn now(&self) -> f64 {
-        self.now_ms.unwrap_or_else(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs_f64() * 1000.0)
-    }
-
-    fn draw_position(&self) {
-        let dur = self.playback.item.as_ref().and_then(|i| i.duration_ms()).unwrap_or(0) as f64;
-        let mut at = self.playback.position.at(self.now());
-        if dur > 0.0 {
-            at = at.min(dur);
-        }
-        self.ui.set_elapsed(clock(at).into());
-        self.ui.set_total(if dur > 0.0 { clock(dur).into() } else { "".into() });
-        self.ui.set_progress(if dur > 0.0 { (at / dur) as f32 } else { 0.0 });
-    }
-
-    fn music_card(&self, item: &CatalogItem) -> MusicCard {
-        let picture = self.images.get(&item.image_url);
-        MusicCard {
-            uri: item.uri.as_str().into(),
-            title: item.title.as_str().into(),
-            subtitle: item.subtitle.as_str().into(),
-            kind: item.kind_label().into(),
-            mono: item.mono().into(),
-            color: music_color(&item.kind),
-            has_picture: picture.is_some(),
-            picture: picture.cloned().unwrap_or_default(),
-        }
-    }
-
-    fn draw_track(&self) {
-        let p = &self.playback;
-        let item = p.item.clone().unwrap_or_default();
-        self.ui.set_track_title(item.name().into());
-        self.ui.set_by(item.by().as_str().into());
-        self.ui.set_album(item.parent().map(|a| a.name().to_string()).unwrap_or_default().as_str().into());
-        self.ui.set_from(
-            p.context
-                .as_ref()
-                .map(|c| c.name())
-                .filter(|n| !n.is_empty())
-                .map(|n| format!("PLAYING FROM {}", n.to_uppercase()))
-                .unwrap_or_default()
-                .as_str()
-                .into(),
-        );
-        self.ui.set_explicit(item.explicit());
-        self.ui.set_playing(p.playing());
-        self.ui.set_shuffle(p.shuffle);
-        self.ui.set_repeat(match Repeat::parse(&p.repeat) {
-            Repeat::Off => 0,
-            Repeat::Context => 1,
-            Repeat::Track => 2,
-        });
-        self.ui.set_has_cover(self.cover.is_some());
-        self.ui.set_mini_has_track(p.has_track());
-        self.ui.set_mini_has_cover(self.cover.is_some());
-        if let Some(c) = &self.cover {
-            self.ui.set_cover(c.clone());
-            self.ui.set_mini_cover(c.clone());
-        }
-        let rows: Vec<QueueRow> = p.upcoming.iter().take(4).map(|q| QueueRow { title: q.item.name().into(), by: q.item.by().into() }).collect();
-        self.ui.set_queue(ModelRc::new(VecModel::from(rows)));
-        let warning = match &self.status {
-            Status::Running { days_left: Some(d), .. } if *d <= manager::WARN_DAYS => expiry_text(*d),
-            _ => String::new(),
-        };
-        self.ui.set_warning(warning.into());
-        self.draw_position();
-    }
-
-    pub fn draw(&mut self) {
-        let place = self.place();
-        let visible_images: Vec<String> = match place {
-            Place::Home => self.library.recent.iter().take(4).map(|item| item.image_url.clone()).collect(),
-            Place::Queue => self.playback.upcoming.iter().take(12).filter_map(|entry| entry.item.cover("large")).map(str::to_string).collect(),
-            _ => Vec::new(),
-        };
-        for url in visible_images {
-            self.fetch_image(&url);
-        }
-        let ui = &self.ui;
-        ui.set_place(place as i32);
-        ui.set_focused_control(self.focus as i32);
-        ui.set_device_name(self.device_name.as_str().into());
-        match place {
-            Place::Setup => {
-                ui.set_url(self.url.as_str().into());
-                if let Some(img) = qr_image(&self.url) {
-                    ui.set_qr(img);
-                }
-            }
-            Place::Status => {
-                let (title, text, busy, action) = status_words(&self.status);
-                ui.set_status_title(title.into());
-                ui.set_status_text(text.as_str().into());
-                ui.set_busy(busy);
-                ui.set_action(action.into());
-            }
-            Place::Home => {
-                let cards: Vec<_> = self.library.recent.iter().take(4).map(|item| self.music_card(item)).collect();
-                ui.set_recent(ModelRc::new(VecModel::from(cards)));
-                self.draw_track();
-            }
-            Place::Playing => self.draw_track(),
-            Place::Detail => {
-                if let Some(item) = &self.detail {
-                    ui.set_detail(self.music_card(item));
-                }
-                self.draw_track();
-            }
-            Place::Queue => {
-                let cards: Vec<_> =
-                    self.playback.upcoming.iter().filter_map(|entry| CatalogItem::from_entity(&entry.item)).map(|item| self.music_card(&item)).collect();
-                ui.set_full_queue(ModelRc::new(VecModel::from(cards)));
-                self.draw_track();
-            }
-            Place::Link => {
-                ui.set_link_error(self.link_error.as_str().into());
-            }
-            Place::Settings => {
-                ui.set_rows(ModelRc::new(VecModel::from(self.setting_rows())));
-                let about = match &self.status {
-                    Status::Running { version, days_left, .. } => {
-                        let left =
-                            days_left.map(|d| format!("\nThis build stops working in {d} days; Encore gets the next one by itself.")).unwrap_or_default();
-                        format!("Spotify Soloist {version}{left}\n\nEncore {}\nThe music plays while Encore is open.", env!("CARGO_PKG_VERSION"))
+    fn oauth_code(&mut self, code: oauth::OAuthCode) {
+        let Some(flow) = self.oauth_flow.take() else { return };
+        std::thread::spawn(move || {
+            let result = flow.exchange(&code);
+            post(move |e| {
+                e.pages.retain(|p| !matches!(p, Page::Account));
+                match result {
+                    Ok(session) => {
+                        e.save_web_session(session);
+                        e.app.flash("Signed in to Spotify", Tone::Success);
+                        e.load_catalog();
                     }
-                    _ => format!("Encore {}", env!("CARGO_PKG_VERSION")),
-                };
-                ui.set_about(about.into());
-            }
-            Place::Waiting => {}
+                    Err(err) => {
+                        log::warn!("encore: Spotify sign-in failed: {err}");
+                        e.app.flash("Spotify sign-in failed", Tone::Warning);
+                    }
+                }
+            });
+        });
+    }
+
+    fn save_web_session(&mut self, session: oauth::Session) {
+        if let Err(err) = self.app.local_storage().set_json(oauth::SESSION_KEY, &session) {
+            log::warn!("encore: the Spotify session couldn't be saved: {err}");
         }
+        self.web_session = Some(session);
+    }
+
+    /// Ask Spotify's Web API off the UI thread (refreshing the session
+    /// first if it's old), then `done` on it. Nothing headless.
+    pub fn web<T: Send + 'static>(
+        &self,
+        job: impl FnOnce(&spotify::Api) -> Result<T, String> + Send + 'static,
+        done: impl FnOnce(&mut Encore, Result<T, String>) + Send + 'static,
+    ) {
+        let Some(session) = self.web_session.clone() else { return };
+        if tvos_app::headless() {
+            return;
+        }
+        std::thread::spawn(move || {
+            let (session, refreshed) = if session.expired() {
+                match oauth::refresh(&session) {
+                    Ok(s) => (s, true),
+                    Err(err) => return post(move |e| done(e, Err(err))),
+                }
+            } else {
+                (session, false)
+            };
+            let result = job(&spotify::Api::new(session.clone()));
+            post(move |e| {
+                if refreshed {
+                    e.save_web_session(session);
+                }
+                done(e, result)
+            });
+        });
+    }
+
+    pub fn load_catalog(&mut self) {
+        if self.web_session.is_none() || self.catalog_loading {
+            return;
+        }
+        self.catalog_loading = true;
+        self.web(
+            |api| api.catalog(),
+            |e, r| {
+                e.catalog_loading = false;
+                match r {
+                    Ok(c) => {
+                        e.catalog = c;
+                        e.catalog_error.clear();
+                    }
+                    Err(err) => {
+                        log::warn!("encore: your music couldn't load: {err}");
+                        e.catalog_error = "Your music couldn't load. Check the TV's connection, then open Home again.".into();
+                    }
+                }
+            },
+        );
+    }
+
+    pub fn run_search(&mut self, query: &str) {
+        let query = query.trim().to_string();
+        if query.is_empty() {
+            return;
+        }
+        self.search.history.retain(|q| !q.eq_ignore_ascii_case(&query));
+        self.search.history.insert(0, query.clone());
+        self.search.history.truncate(8);
+        let _ = self.app.local_storage().set_json(SEARCHES_KEY, &self.search.history);
+        self.search.query = query.clone();
+        self.search.error.clear();
+        self.search.searching = true;
+        self.search.results.clear();
+        if tvos_app::headless() {
+            return self.found(Ok(demo::search(&query)));
+        }
+        self.web(move |api| api.search(&query), |e, r| e.found(r));
+    }
+
+    fn found(&mut self, r: Result<Vec<Shelf>, String>) {
+        self.search.searching = false;
+        match r {
+            Ok(shelves) => {
+                self.search.results = shelves;
+                // Straight to the first result.
+                if self.tab == Tab::Search && !self.search.results.is_empty() && self.pages.is_empty() {
+                    self.on_bar = false;
+                    self.grids[Tab::Search as usize] = Grid { row: 1, ..Default::default() };
+                }
+            }
+            Err(err) => {
+                log::warn!("encore: Spotify search: {err}");
+                self.search.error = "Search didn't work. Check the TV's connection and try again.".into();
+            }
+        }
+    }
+
+    /// Like a song, or unlike it.
+    pub fn toggle_saved(&mut self, uri: &str) {
+        if self.web_session.is_none() {
+            return self.spotify_account();
+        }
+        let now = !self.saved.get(uri).copied().unwrap_or(false);
+        self.saved.insert(uri.to_string(), now);
+        self.app.flash(if now { "Added to Liked Songs" } else { "Removed from Liked Songs" }, Tone::Success);
+        let (uri, id) = (uri.to_string(), uri.rsplit(':').next().unwrap_or_default().to_string());
+        self.web(
+            move |api| api.set_saved(&id, now),
+            move |e, r| {
+                if let Err(err) = r {
+                    log::warn!("encore: Liked Songs: {err}");
+                    e.saved.insert(uri, !now);
+                    e.app.flash("Liked Songs couldn't change", Tone::Warning);
+                }
+            },
+        );
+    }
+
+    fn check_saved(&mut self, uri: &str) {
+        if !uri.starts_with("spotify:track:") || self.saved.contains_key(uri) {
+            return;
+        }
+        let (uri, id) = (uri.to_string(), uri.rsplit(':').next().unwrap_or_default().to_string());
+        self.web(
+            move |api| api.saved(&[&id]),
+            move |e, r| {
+                if let Some(saved) = r.ok().and_then(|v| v.first().copied()) {
+                    e.saved.insert(uri, saved);
+                }
+            },
+        );
+    }
+
+    /// Start music on the TV: through the Web API, in its context, when
+    /// the TV is one of the signed-in account's devices; Soloist alone
+    /// otherwise (`fallback`, a URI Soloist plays).
+    pub fn play(&mut self, play: Play, fallback: String, shuffle: bool) {
+        if !self.playback.logged_in && !tvos_app::headless() {
+            self.app.flash(format!("Pick “{}” once in Spotify on your phone first", self.device_name), Tone::Warning);
+            return;
+        }
+        log::info!("encore: {play:?}");
+        let soloist = move |e: &mut Encore| {
+            if !e.playback.active {
+                e.send(Command::Activate);
+            }
+            e.send(Command::PlayUri(fallback));
+            e.send(Command::SetShuffle(shuffle));
+        };
+        if self.web_session.is_none() || tvos_app::headless() {
+            soloist(self);
+        } else {
+            let name = self.device_name.clone();
+            self.web(
+                move |api| api.play_on(&name, &play),
+                move |e, r| match r {
+                    Ok(()) => e.send(Command::SetShuffle(shuffle)),
+                    Err(err) => {
+                        log::info!("encore: playing through Soloist alone: {err}");
+                        soloist(e);
+                    }
+                },
+            );
+        }
+        self.open(Page::now_playing());
+    }
+
+    pub fn add_to_queue(&mut self, item: &Item) {
+        if item.queueable() {
+            self.send(Command::AddToQueue(item.uri.clone()));
+            self.app.flash(format!("“{}” is up next", item.title), Tone::Success);
+        }
+    }
+
+    // -- Pictures ------------------------------------------------------
+
+    /// A picture, fetched if it isn't here yet.
+    pub fn picture(&mut self, url: &str, size: Size) -> Option<images::Picture> {
+        let p = self.images.want(url, size);
+        if !tvos_app::headless() {
+            for (url, size) in self.images.start() {
+                std::thread::spawn(move || {
+                    let r = images::fetch(&url, size);
+                    post(move |e| e.images.finished((url, size), r));
+                });
+            }
+        }
+        p
+    }
+
+    pub fn now(&self) -> f64 {
+        self.now_ms.unwrap_or_else(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs_f64() * 1000.0)
     }
 }
 
-fn expiry_text(days: i64) -> String {
+pub fn expiry_text(days: i64) -> String {
     if days <= 0 {
         "Spotify's player is out of date and can't update: connect the TV to the internet.".into()
     } else {
         format!("Spotify's player stops working in {days} days unless it updates: keep the TV online.")
     }
-}
-
-fn music_color(kind: &str) -> slint::Color {
-    match kind {
-        "album" => slint::Color::from_rgb_u8(0x8B, 0x5C, 0xF6),
-        "playlist" => slint::Color::from_rgb_u8(0x2F, 0x6F, 0xDE),
-        "artist" => slint::Color::from_rgb_u8(0xB8, 0x32, 0x80),
-        "show" | "episode" => slint::Color::from_rgb_u8(0x0F, 0x8B, 0x8D),
-        _ => slint::Color::from_rgb_u8(0xD9, 0x48, 0x0F),
-    }
-}
-
-/// What the status screen says: a title, words, busy, a button.
-fn status_words(s: &Status) -> (&'static str, String, bool, &'static str) {
-    match s {
-        Status::Downloading { bytes } => {
-            let so_far = if *bytes > 0 { format!(" {:.1} MB so far.", *bytes as f64 / 1e6) } else { String::new() };
-            ("Getting Spotify's player", format!("Encore downloads Soloist from Spotify once, about 15 MB, and keeps it up to date.{so_far}"), true, "")
-        }
-        Status::Starting => ("Starting Spotify's player", "A moment.".into(), true, ""),
-        Status::BadKey => {
-            ("Spotify didn't take the key", "Make a new Soloist key on Spotify for Developers and set it again.".into(), false, "Set the key again")
-        }
-        Status::Failed(why) => ("Spotify doesn't play right now", why.clone(), false, "Try again"),
-        Status::Stopped => ("Stopped", String::new(), false, ""),
-        Status::NeedKey | Status::Running { .. } => ("", String::new(), false, ""),
-    }
-}
-
-/// The setup page's address as a picture: dark modules on white, a module
-/// a few pixels wide, drawn pixelated.
-fn qr_image(url: &str) -> Option<slint::Image> {
-    if url.is_empty() {
-        return None;
-    }
-    let (n, modules) = setup::qr(url)?;
-    const SCALE: usize = 8;
-    let side = n * SCALE;
-    let mut buf = SharedPixelBuffer::<Rgb8Pixel>::new(side as u32, side as u32);
-    let px = buf.make_mut_slice();
-    for y in 0..side {
-        for x in 0..side {
-            let dark = modules[(y / SCALE) * n + x / SCALE];
-            let v = if dark { 0 } else { 255 };
-            px[y * side + x] = Rgb8Pixel { r: v, g: v, b: v };
-        }
-    }
-    Some(slint::Image::from_rgb8(buf))
-}
-
-/// A cover, 600 × 600.
-fn decode_cover(bytes: &[u8]) -> Result<SharedPixelBuffer<Rgb8Pixel>, String> {
-    let img = image::load_from_memory(bytes).map_err(|e| e.to_string())?;
-    let img = img.resize_to_fill(600, 600, image::imageops::FilterType::Triangle).to_rgb8();
-    Ok(SharedPixelBuffer::clone_from_slice(img.as_raw(), img.width(), img.height()))
 }
 
 /// The folder Encore's program is in (bin/ in the package).

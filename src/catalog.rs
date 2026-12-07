@@ -14,6 +14,17 @@ pub struct Item {
     pub title: String,
     pub subtitle: String,
     pub image_url: String,
+    /// A track's or an episode's length; 0 when unknown.
+    #[serde(default)]
+    pub duration_ms: u64,
+    /// A track's album, an episode's show: "Go to album".
+    #[serde(default)]
+    pub album_uri: String,
+    /// A track's or an album's first artist: "Go to artist".
+    #[serde(default)]
+    pub artist_uri: String,
+    #[serde(default)]
+    pub explicit: bool,
 }
 
 impl Item {
@@ -27,6 +38,10 @@ impl Item {
             title: entity.name().to_string(),
             subtitle: entity.by(),
             image_url: entity.cover("large").unwrap_or_default().to_string(),
+            duration_ms: entity.duration_ms().unwrap_or(0),
+            album_uri: entity.parent().map(|p| p.uri.clone()).unwrap_or_default(),
+            explicit: entity.explicit(),
+            ..Default::default()
         })
     }
 
@@ -37,8 +52,25 @@ impl Item {
             "artist" => "Artist",
             "show" => "Show",
             "episode" => "Episode",
-            _ => "Track",
+            "collection" => "Playlist",
+            _ => "Song",
         }
+    }
+
+    /// Whether it opens as a page of its own (an album, an artist…) rather
+    /// than playing straight away.
+    pub fn is_container(&self) -> bool {
+        matches!(self.kind.as_str(), "album" | "playlist" | "artist" | "show" | "collection")
+    }
+
+    /// Whether Soloist can queue it: tracks only.
+    pub fn queueable(&self) -> bool {
+        self.kind == "track" && !self.uri.is_empty()
+    }
+
+    /// The Spotify ID, the URI's last part.
+    pub fn id(&self) -> &str {
+        self.uri.rsplit_once(':').map(|(_, id)| id).unwrap_or_default()
     }
 
     pub fn mono(&self) -> String {
@@ -60,7 +92,7 @@ impl Item {
             "episode" => "Spotify episode",
             _ => "Spotify track",
         };
-        Self { uri, kind, title: label.into(), subtitle: "Ready to play on this TV".into(), image_url: String::new() }
+        Self { uri, kind, title: label.into(), subtitle: "Ready to play on this TV".into(), ..Default::default() }
     }
 }
 

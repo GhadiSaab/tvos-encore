@@ -1,0 +1,464 @@
+//! Encore's state on screen.
+//!
+//! Every list the window shows is a model Encore keeps: drawing compares
+//! each row with what is there (a hash of what it shows) and changes only
+//! the rows that differ. So a key press moves the focus and nothing is
+//! rebuilt; a cover arriving changes one tile; a new tab's rows replace
+//! the old ones in the same tiles.
+
+use crate::images::Size;
+use crate::nav::{Button, Page, Place, RowKind, Tab, NOW_PLAYING};
+use crate::{Card, Encore, EncoreWindow};
+use slint::{ComponentHandle, Global, Model, ModelRc, Rgb8Pixel, SharedPixelBuffer, VecModel};
+use std::hash::{Hash, Hasher};
+use std::rc::Rc;
+use tvos_encore::catalog::Item;
+use tvos_encore::manager::{self, Status};
+use tvos_encore::soloist::{clock, Repeat};
+use tvos_encore::spotify;
+
+/// A model, and a hash of each row it holds.
+pub struct List<T> {
+    model: Rc<VecModel<T>>,
+    keys: Vec<u64>,
+}
+
+impl<T: Clone + 'static> List<T> {
+    fn new() -> Self {
+        Self { model: Rc::new(VecModel::default()), keys: Vec::new() }
+    }
+
+    fn rc(&self) -> ModelRc<T> {
+        ModelRc::from(self.model.clone())
+    }
+
+    /// Make it `rows`, touching only rows whose key changed.
+    fn sync(&mut self, rows: Vec<(u64, T)>) {
+        let len = rows.len();
+        for (i, (key, row)) in rows.into_iter().enumerate() {
+            match self.keys.get(i) {
+                Some(&k) if k == key => {}
+                Some(_) => {
+                    self.keys[i] = key;
+                    self.model.set_row_data(i, row);
+                }
+                None => {
+                    self.keys.push(key);
+                    self.model.push(row);
+                }
+            }
+        }
+        self.keys.truncate(len);
+        while self.model.row_count() > len {
+            self.model.remove(self.model.row_count() - 1);
+        }
+    }
+}
+
+fn key(parts: impl Hash) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    parts.hash(&mut h);
+    h.finish()
+}
+
+fn card_key(c: &Card) -> u64 {
+    key((c.title.as_str(), c.subtitle.as_str(), c.kind, c.has_picture, c.playing, c.explicit, c.number.as_str(), c.duration.as_str()))
+}
+
+/// The window's models.
+pub struct View {
+    rows: List<crate::Row>,
+    shelves: Vec<List<Card>>,
+    firsts: List<i32>,
+    settings: List<crate::SettingRow>,
+    page_tracks: List<Card>,
+    page_buttons: List<crate::Button>,
+    up_next: List<Card>,
+    /// What the QR codes say now.
+    qr_url: String,
+    account_qr_url: String,
+}
+
+impl View {
+    pub fn new(ui: &EncoreWindow) -> View {
+        let v = View {
+            rows: List::new(),
+            shelves: Vec::new(),
+            firsts: List::new(),
+            settings: List::new(),
+            page_tracks: List::new(),
+            page_buttons: List::new(),
+            up_next: List::new(),
+            qr_url: String::new(),
+            account_qr_url: String::new(),
+        };
+        ui.set_rows(v.rows.rc());
+        ui.set_firsts(v.firsts.rc());
+        ui.set_settings(v.settings.rc());
+        ui.set_page_tracks(v.page_tracks.rc());
+        ui.set_page_buttons(v.page_buttons.rc());
+        ui.set_up_next(v.up_next.rc());
+        v
+    }
+}
+
+/// Tiles this far off the focus don't ask for their pictures yet.
+const NEAR_ROWS: usize = 2;
+
+impl Encore {
+    pub fn draw(&mut self) {
+        let place = self.place();
+        let ui = self.ui.clone_strong();
+        ui.set_place(place as i32);
+        ui.set_device_name(self.device_name.as_str().into());
+        ui.set_setup_focus(0);
+        self.draw_track();
+        match place {
+            Place::Setup => {
+                if self.view.qr_url != self.url {
+                    self.view.qr_url = self.url.clone();
+                    if let Some(img) = qr_image(&self.url) {
+                        ui.set_qr(img);
+                    }
+                }
+                ui.set_url(self.url.as_str().into());
+            }
+            Place::Status => {
+                let (title, text, busy, action) = status_words(&self.status);
+                ui.set_status_title(title.into());
+                ui.set_status_text(text.as_str().into());
+                ui.set_busy(busy);
+                ui.set_action(action.into());
+            }
+            Place::Browse => self.draw_browse(),
+            Place::Detail => self.draw_detail(),
+            Place::NowPlaying => {
+                if let Some(Page::NowPlaying { row, col }) = self.pages.last() {
+                    ui.set_np_row(*row as i32);
+                    ui.set_np_focus(*col as i32);
+                }
+            }
+            Place::Queue => self.draw_queue(),
+            Place::Account => {
+                if self.view.account_qr_url != self.account_url {
+                    self.view.account_qr_url = self.account_url.clone();
+                    if let Some(qr) = qr_image(&self.account_url) {
+                        ui.set_account_qr(qr);
+                    }
+                }
+            }
+        }
+    }
+
+    /// A tile, a row or a chip for `item`; its picture asked for if `near`.
+    fn card(&mut self, item: &Item, size: Size, near: bool) -> Card {
+        let picture = if near { self.picture(&item.image_url, size) } else { self.images.get(&item.image_url, size).cloned() };
+        let playing = !item.uri.is_empty() && self.playback.item.as_ref().is_some_and(|p| p.uri == item.uri);
+        Card {
+            title: item.title.as_str().into(),
+            subtitle: item.subtitle.as_str().into(),
+            kind: match item.kind.as_str() {
+                "artist" => 1,
+                k if k.starts_with("action:") => 3,
+                _ => 0,
+            },
+            mono: item.mono().into(),
+            color: kind_color(&item.kind),
+            has_picture: picture.is_some(),
+            picture: picture.map(|p| p.image).unwrap_or_default(),
+            playing,
+            explicit: item.explicit,
+            number: String::new().into(),
+            duration: spotify::clock(item.duration_ms).into(),
+        }
+    }
+
+    fn draw_browse(&mut self) {
+        let ui = self.ui.clone_strong();
+        ui.set_tab(self.tab as i32);
+        ui.set_on_bar(self.on_bar);
+        ui.set_bar_focus(self.bar_focus.min(if self.playback.has_track() { NOW_PLAYING } else { 3 }) as i32);
+        if self.tab == Tab::Settings {
+            ui.set_row_focus(self.settings_focus as i32);
+            ui.set_scroll(0.0);
+            let rows: Vec<_> = self.setting_rows().into_iter().map(|r| (key((r.label.as_str(), r.value.as_str(), r.tone)), r)).collect();
+            self.view.settings.sync(rows);
+            ui.set_about(self.about().into());
+            return;
+        }
+        let rows = self.rows(self.tab);
+        let lens: Vec<usize> = rows.iter().map(|r| r.items.len().max(usize::from(r.kind == RowKind::Field))).collect();
+        let mut grid = self.grids[self.tab as usize].clone();
+        if !lens.is_empty() {
+            grid.row = grid.row.min(lens.len() - 1);
+        }
+        let focus_row = if self.on_bar { 0 } else { grid.row };
+        // Each row's place, top to bottom.
+        let mut y = 0.0;
+        let mut tops = Vec::with_capacity(rows.len());
+        for r in &rows {
+            tops.push(y);
+            y += r.height();
+        }
+        let mut out = Vec::with_capacity(rows.len());
+        while self.view.shelves.len() < rows.len() {
+            self.view.shelves.push(List::new());
+        }
+        for (i, r) in rows.iter().enumerate() {
+            let near_row = i + NEAR_ROWS >= focus_row && i <= focus_row + NEAR_ROWS;
+            let first = grid.first(i);
+            let cards: Vec<(u64, Card)> = r
+                .items
+                .iter()
+                .enumerate()
+                .map(|(c, item)| {
+                    let near = near_row && c + 1 >= first && c <= first + crate::nav::SHELF_SPAN + 1;
+                    let card = self.card(item, Size::Tile, near);
+                    (card_key(&card), card)
+                })
+                .collect();
+            self.view.shelves[i].sync(cards);
+            let row = crate::Row { kind: r.kind as i32, title: r.title.as_str().into(), y: tops[i], cards: self.view.shelves[i].rc() };
+            out.push((key((r.kind as i32, r.title.as_str(), tops[i] as i64, i)), row));
+        }
+        self.view.rows.sync(out);
+        let firsts: Vec<(u64, i32)> = (0..rows.len()).map(|i| (grid.first(i) as u64, grid.first(i) as i32)).collect();
+        self.view.firsts.sync(firsts);
+        ui.set_row_focus(grid.row as i32);
+        ui.set_col_focus(grid.col(grid.row) as i32);
+        // The focused row scrolls up under where the bar was.
+        // Rows that fit under the bar stay put; past the screen's foot, the
+        // focused row rises to the top and the bar slides away.
+        let top = tops.get(grid.row).copied().unwrap_or(0.0);
+        let fits = top + rows.get(grid.row).map(|r| r.height()).unwrap_or(0.0) + 150.0 <= 1060.0;
+        let scroll = if self.on_bar || fits { 0.0 } else { top + 90.0 };
+        ui.set_scroll(scroll.max(0.0));
+        ui.set_rows_note(self.rows_note(self.tab).into());
+    }
+
+    fn about(&self) -> String {
+        let version = env!("CARGO_PKG_VERSION");
+        match &self.status {
+            Status::Running { version: soloist, days_left, .. } => {
+                let left = days_left.map(|d| format!("\nThis build stops working in {d} days; Encore gets the next one by itself.")).unwrap_or_default();
+                format!("Encore {version}\nSpotify Soloist {soloist}{left}\n\nSpotify plays while Encore is open. Pick “{}” in Spotify on any phone at home, or play from here.", self.device_name)
+            }
+            _ => format!("Encore {version}"),
+        }
+    }
+
+    fn draw_detail(&mut self) {
+        let Some(Page::Detail(d)) = self.pages.last().cloned() else { return };
+        let ui = self.ui.clone_strong();
+        let header = d.header().clone();
+        let big = d.data.as_ref().map(|x| x.image_url.clone()).filter(|u| !u.is_empty()).unwrap_or_else(|| header.image_url.clone());
+        let art = self.picture(&big, Size::Art);
+        let mut card = self.card(&header, Size::Tile, false);
+        if header.kind == "artist" {
+            card.subtitle = Default::default();
+        }
+        card.has_picture = art.is_some();
+        if let Some(a) = &art {
+            card.picture = a.image.clone();
+        }
+        ui.set_page_card(card);
+        ui.set_page_kind(kind_label(&header.kind).to_uppercase().into());
+        ui.set_page_meta(d.data.as_ref().map(|x| x.meta.as_str()).unwrap_or("").into());
+        ui.set_page_text(d.data.as_ref().map(|x| x.description.as_str()).unwrap_or("").into());
+        ui.set_page_has_backdrop(art.as_ref().is_some_and(|a| a.backdrop.is_some()));
+        if let Some(a) = &art {
+            if let Some(b) = &a.backdrop {
+                ui.set_page_backdrop(b.clone());
+            }
+            ui.set_page_tint(a.tint);
+        } else {
+            ui.set_page_tint(kind_color(&header.kind).darker(0.5));
+        }
+        ui.set_page_loading(d.loading);
+        ui.set_page_on_list(d.on_list);
+        ui.set_page_focus(d.focus as i32);
+        let numbered = header.kind == "album" || (header.kind == "track" && d.data.as_ref().is_some_and(|x| !x.context_uri.is_empty()));
+        ui.set_page_numbered(numbered);
+        ui.set_page_albums_at(d.albums_at().map(|a| a as i32).unwrap_or(-1));
+
+        let liked = self.saved.get(&header.uri).copied().unwrap_or(false);
+        let following = d.data.as_ref().and_then(|x| x.following).unwrap_or(false);
+        let icons = crate::Icons::get(&self.ui);
+        let glyphs = crate::Glyphs::get(&self.ui);
+        let buttons: Vec<(u64, crate::Button)> = d
+            .buttons(self.web_session.is_some())
+            .into_iter()
+            .map(|b| {
+                let (label, icon, filled) = match b {
+                    Button::Play => ("Play", icons.get_play(), true),
+                    Button::Shuffle => ("Shuffle", glyphs.get_shuffle(), false),
+                    Button::Like => (if liked { "Liked" } else { "Like" }, glyphs.get_heart(), liked),
+                    Button::Queue => ("Add to Up Next", glyphs.get_queue(), false),
+                    Button::Album if header.kind == "episode" => ("Show", glyphs.get_album(), false),
+                    Button::Album => ("Album", glyphs.get_album(), false),
+                    Button::Artist => ("Artist", glyphs.get_person(), false),
+                    Button::Follow => (if following { "Following" } else { "Follow" }, glyphs.get_follow(), false),
+                };
+                (key((label, filled)), crate::Button { label: label.into(), icon, filled })
+            })
+            .collect();
+        self.view.page_buttons.sync(buttons);
+
+        let focus = if d.on_list { d.focus } else { 0 };
+        let list: Vec<Item> = d.list().into_iter().cloned().collect();
+        let tracks: Vec<(u64, Card)> = list
+            .iter()
+            .enumerate()
+            .map(|(i, item)| {
+                let near = i + 4 >= focus && i <= focus + 14;
+                let mut c = self.card(item, Size::Thumb, near && !numbered);
+                c.number = (i + 1).to_string().into();
+                (card_key(&c), c)
+            })
+            .collect();
+        self.view.page_tracks.sync(tracks);
+    }
+
+    fn draw_queue(&mut self) {
+        let focus = match self.pages.last() {
+            Some(Page::Queue { focus }) => *focus,
+            _ => 0,
+        };
+        self.ui.set_queue_focus(focus as i32);
+        let items: Vec<Item> = self.playback.upcoming.iter().filter_map(|q| Item::from_entity(&q.item)).collect();
+        let rows: Vec<(u64, Card)> = items
+            .iter()
+            .enumerate()
+            .map(|(i, item)| {
+                let mut c = self.card(item, Size::Thumb, i <= focus + 12);
+                c.playing = false;
+                (card_key(&c), c)
+            })
+            .collect();
+        self.view.up_next.sync(rows);
+    }
+
+    /// What plays: the bar's pill, Now Playing, Up Next.
+    fn draw_track(&mut self) {
+        let p = &self.playback;
+        let item = p.item.clone().unwrap_or_default();
+        let ui = self.ui.clone_strong();
+        ui.set_has_track(p.has_track());
+        ui.set_track_title(item.name().into());
+        ui.set_by(item.by().as_str().into());
+        ui.set_album(item.parent().map(|a| a.name().to_string()).unwrap_or_default().as_str().into());
+        ui.set_from(
+            p.context
+                .as_ref()
+                .map(|c| c.name())
+                .filter(|n| !n.is_empty())
+                .map(|n| format!("PLAYING FROM {}", n.to_uppercase()))
+                .unwrap_or_default()
+                .as_str()
+                .into(),
+        );
+        ui.set_explicit(item.explicit());
+        ui.set_playing(p.playing());
+        ui.set_shuffle(p.shuffle);
+        ui.set_repeat(match Repeat::parse(&p.repeat) {
+            Repeat::Off => 0,
+            Repeat::Context => 1,
+            Repeat::Track => 2,
+        });
+        let uri = item.uri.clone();
+        ui.set_can_like(self.web_session.is_some() && uri.starts_with("spotify:track:"));
+        ui.set_liked(self.saved.get(&uri).copied().unwrap_or(false));
+        let url = item.cover("large").unwrap_or_default().to_string();
+        let big = matches!(self.place(), Place::NowPlaying | Place::Queue);
+        let art = if big { self.picture(&url, Size::Art) } else { self.picture(&url, Size::Tile) };
+        // Small, the pill uses whichever it has.
+        let art = art.or_else(|| self.images.get(&url, Size::Art).cloned());
+        ui.set_has_cover(art.is_some());
+        ui.set_has_backdrop(art.as_ref().is_some_and(|a| a.backdrop.is_some()));
+        if let Some(a) = art {
+            ui.set_cover(a.image);
+            ui.set_tint(a.tint);
+            if let Some(b) = a.backdrop {
+                ui.set_backdrop(b);
+            }
+        }
+        let warning = match &self.status {
+            Status::Running { days_left: Some(d), .. } if *d <= manager::WARN_DAYS => crate::expiry_text(*d),
+            _ => String::new(),
+        };
+        ui.set_warning(warning.into());
+        self.draw_position();
+    }
+
+    pub fn draw_position(&self) {
+        if !matches!(self.place(), Place::NowPlaying) {
+            return;
+        }
+        let dur = self.playback.item.as_ref().and_then(|i| i.duration_ms()).unwrap_or(0) as f64;
+        let mut at = self.playback.position.at(self.now());
+        if dur > 0.0 {
+            at = at.min(dur);
+        }
+        self.ui.set_elapsed(clock(at).into());
+        self.ui.set_remaining(if dur > 0.0 { format!("-{}", clock(dur - at)).into() } else { "".into() });
+        self.ui.set_progress(if dur > 0.0 { (at / dur) as f32 } else { 0.0 });
+    }
+}
+
+pub fn kind_label(kind: &str) -> &'static str {
+    match kind {
+        "album" => "Album",
+        "playlist" | "collection" => "Playlist",
+        "artist" => "Artist",
+        "show" => "Podcast",
+        "episode" => "Episode",
+        _ => "Song",
+    }
+}
+
+fn kind_color(kind: &str) -> slint::Color {
+    match kind {
+        "album" => slint::Color::from_rgb_u8(0x6D, 0x4A, 0xC8),
+        "playlist" => slint::Color::from_rgb_u8(0x2A, 0x5C, 0xB8),
+        "collection" => slint::Color::from_rgb_u8(0x50, 0x38, 0xED),
+        "artist" => slint::Color::from_rgb_u8(0x9C, 0x2F, 0x6E),
+        "show" | "episode" => slint::Color::from_rgb_u8(0x0F, 0x76, 0x78),
+        _ => slint::Color::from_rgb_u8(0x1D, 0x8F, 0x4B),
+    }
+}
+
+/// What the status screen says: a title, words, busy, a button.
+fn status_words(s: &Status) -> (&'static str, String, bool, &'static str) {
+    match s {
+        Status::Downloading { bytes } => {
+            let so_far = if *bytes > 0 { format!(" {:.1} MB so far.", *bytes as f64 / 1e6) } else { String::new() };
+            ("Getting Spotify's player", format!("Encore downloads Soloist from Spotify once, about 15 MB, and keeps it up to date.{so_far}"), true, "")
+        }
+        Status::Starting => ("Starting Spotify's player", "A moment.".into(), true, ""),
+        Status::BadKey => {
+            ("Spotify didn't take the key", "Make a new Soloist key on Spotify for Developers and set it again.".into(), false, "Set the key again")
+        }
+        Status::Failed(why) => ("Spotify doesn't play right now", why.clone(), false, "Try again"),
+        Status::Stopped => ("Stopped", String::new(), false, ""),
+        Status::NeedKey | Status::Running { .. } => ("", String::new(), false, ""),
+    }
+}
+
+/// A QR code as a picture: dark modules on white, drawn pixelated.
+fn qr_image(url: &str) -> Option<slint::Image> {
+    if url.is_empty() {
+        return None;
+    }
+    let (n, modules) = tvos_encore::setup::qr(url)?;
+    const SCALE: usize = 8;
+    let side = n * SCALE;
+    let mut buf = SharedPixelBuffer::<Rgb8Pixel>::new(side as u32, side as u32);
+    let px = buf.make_mut_slice();
+    for y in 0..side {
+        for x in 0..side {
+            let v = if modules[(y / SCALE) * n + x / SCALE] { 0 } else { 255 };
+            px[y * side + x] = Rgb8Pixel { r: v, g: v, b: v };
+        }
+    }
+    Some(slint::Image::from_rgb8(buf))
+}

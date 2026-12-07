@@ -14,6 +14,7 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  ENCORE_SPOTIFY_CLIENT_ID: ${{ vars.ENCORE_SPOTIFY_CLIENT_ID }}
 
 jobs:
   check:

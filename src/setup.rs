@@ -17,7 +17,7 @@ pub struct Page {
 
 /// This box's address on the home network: the interface the default
 /// route leaves from (no packet is sent).
-fn lan_ip() -> Option<Ipv4Addr> {
+pub(crate) fn lan_ip() -> Option<Ipv4Addr> {
     let s = UdpSocket::bind("0.0.0.0:0").ok()?;
     s.connect("192.0.2.1:9").ok()?;
     match s.local_addr().ok()? {
@@ -30,9 +30,9 @@ fn usable_ip(ip: Ipv4Addr) -> bool {
     !ip.is_unspecified() && !ip.is_loopback() && !ip.is_multicast() && !ip.is_broadcast()
 }
 
-struct Endpoints {
-    bind: SocketAddrV4,
-    advertised: Option<SocketAddrV4>,
+pub(crate) struct Endpoints {
+    pub(crate) bind: SocketAddrV4,
+    pub(crate) advertised: Option<SocketAddrV4>,
 }
 
 impl Endpoints {
@@ -52,13 +52,18 @@ impl Endpoints {
         Some(Self { bind, advertised })
     }
 
-    fn url(&self, bound: SocketAddr, token: &str) -> String {
+    pub(crate) fn url(&self, bound: SocketAddr, token: &str) -> String {
         let address = self.advertised.map(SocketAddr::V4).unwrap_or(bound);
         format!("http://{address}/{token}")
     }
 }
 
-fn token() -> io::Result<String> {
+pub(crate) fn endpoints() -> io::Result<Option<Endpoints>> {
+    let cmdline = std::fs::read_to_string("/proc/cmdline").unwrap_or_default();
+    Ok(Endpoints::new(lan_ip(), &cmdline))
+}
+
+pub(crate) fn token() -> io::Result<String> {
     let mut b = [0u8; 12];
     std::fs::File::open("/dev/urandom")?.read_exact(&mut b)?;
     Ok(b.iter().map(|x| format!("{x:02x}")).collect())
@@ -67,8 +72,7 @@ fn token() -> io::Result<String> {
 impl Page {
     /// Serve the page; `key` gets what is sent from it (on the page's thread).
     pub fn serve(device: &str, key: impl Fn(String) + Send + 'static) -> io::Result<Option<Page>> {
-        let cmdline = std::fs::read_to_string("/proc/cmdline").unwrap_or_default();
-        Endpoints::new(lan_ip(), &cmdline).map(|endpoints| Self::serve_at(endpoints, device, key)).transpose()
+        endpoints().map(|endpoints| endpoints.map(|endpoints| Self::serve_at(endpoints, device, key)).transpose())?
     }
 
     fn serve_at(endpoints: Endpoints, device: &str, key: impl Fn(String) + Send + 'static) -> io::Result<Page> {
@@ -193,7 +197,7 @@ fn escape(s: &str) -> String {
 
 const STYLE: &str = "body{font-family:system-ui,sans-serif;background:#0B0D10;color:#F3F5F8;max-width:34rem;margin:0 auto;padding:1.5rem;line-height:1.5}\
 a{color:#7AB8FF}input{width:100%;box-sizing:border-box;font-size:1.1rem;padding:.8rem;border-radius:.6rem;border:1px solid #2E333B;background:#15181D;color:#F3F5F8}\
-button{margin-top:1rem;width:100%;font-size:1.1rem;padding:.8rem;border:0;border-radius:.6rem;background:#D9480F;color:#fff}.err{color:#FF7A7A}ol{padding-left:1.2rem}";
+button{margin-top:1rem;width:100%;font-size:1.1rem;padding:.8rem;border:0;border-radius:.6rem;background:#1DB954;color:#fff}.err{color:#FF7A7A}ol{padding-left:1.2rem}";
 
 fn page(device: &str, error: Option<&str>) -> String {
     let err = error.map(|e| format!("<p class=err>{}</p>", escape(e))).unwrap_or_default();

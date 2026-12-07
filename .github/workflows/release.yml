@@ -11,6 +11,9 @@ on:
 permissions:
   contents: write
 
+env:
+  ENCORE_SPOTIFY_CLIENT_ID: ${{ vars.ENCORE_SPOTIFY_CLIENT_ID }}
+
 jobs:
   release:
     runs-on: ubuntu-24.04

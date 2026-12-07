@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.3.0] - 2026-12-08
+
+A TV music app for Spotify, made for the remote.
+
+- A tab bar (Home, Search, Library, Settings) that slides away as you
+  scroll, and what plays always one press away.
+- Home: shelves of recently played music, your playlists, what's on
+  repeat, top artists, saved albums and podcasts.
+- Pages for albums, playlists, artists and podcasts over their cover's
+  colours: Play, Shuffle, Follow, go to the artist; a song plays from
+  there in its album or playlist.
+- A full-screen Now Playing: seeking, shuffle, repeat, Liked Songs, Up
+  Next.
+- Search across songs, artists, albums, playlists, podcasts and episodes,
+  with recent searches; `open.spotify.com` links open their page.
+- Your library: Liked Songs, playlists, albums, followed artists,
+  podcasts.
+- Playing starts from the TV once it has been picked from a phone a
+  single time; music starts through the Web API in its context when the
+  TV is the account's device, through Soloist alone otherwise.
+- Spotify sign-in with Authorization Code + PKCE through a phone QR code.
+- Faster: lists change row by row, covers load near the focus, four at a
+  time, at the size they're drawn.
+
 ## [0.2.0] - 2026-12-07
 
 - Home with recently played music and a persistent mini-player.
@@ -33,4 +57,5 @@
 
 [0.1.1]: https://github.com/GhadiSaab/tvos-encore/releases/tag/v0.1.1
 [0.2.0]: https://github.com/GhadiSaab/tvos-encore/releases/tag/v0.2.0
+[0.3.0]: https://github.com/GhadiSaab/tvos-encore/releases/tag/v0.3.0
 [0.1.0]: https://github.com/GhadiSaab/tvos-encore/releases/tag/v0.1.0

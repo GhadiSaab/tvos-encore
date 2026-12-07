@@ -5,6 +5,8 @@
 pub mod audio;
 pub mod catalog;
 pub mod manager;
+pub mod oauth;
 pub mod setup;
 pub mod soloist;
+pub mod spotify;
 pub mod ws;

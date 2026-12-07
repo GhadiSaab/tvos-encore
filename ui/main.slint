@@ -1,198 +1,569 @@
-// Encore's window: setting up, Soloist's state, what plays, settings. One
-// screen at a time (`place`), on the design system's ground.
+// Encore's window. One page at a time (`place`):
+//   0 setup  1 status  2 pair  3 browse (tabs)  4 detail  5 now playing
+//   6 up next  7 sign in
+// Browse is a tab bar over rows of music (Home, Search, Library) or the
+// settings. Everything is laid out at 1920 × 1080; the system scales it.
+//
+// Speed: Encore keeps its models and only changes what changed, so a key
+// press moves the focus and nothing is rebuilt. Only geometry animates.
 
 import { Theme, Icons } from "@tvos/theme.slint";
-import { Icon, IconButton, ListRow, Hint } from "@tvos/components.slint";
+import { Icon, ListRow } from "@tvos/components.slint";
 import { SettingRow } from "@tvos/types.slint";
 
 export { SettingRow, Icons }
 
-export struct QueueRow {
-    title: string,
-    by: string,
-}
-
-export struct MusicCard {
-    uri: string,
+// A tile, a list row or a chip: one piece of music.
+export struct Card {
     title: string,
     subtitle: string,
-    kind: string,
+    // 0 square, 1 round (an artist), 2 a word (a recent search),
+    // 3 a call to act (sign in), 4 a placeholder while loading.
+    kind: int,
     mono: string,
     color: color,
     has-picture: bool,
     picture: image,
+    // What plays now: a little green waveform.
+    playing: bool,
+    explicit: bool,
+    // In a list: its number on an album, its length.
+    number: string,
+    duration: string,
 }
 
-// Encore's own icons, drawn like the design system's (24×24, stroked).
+// A row of the browse page. `y` is where it starts, from the first.
+export struct Row {
+    // 0 a shelf of tiles, 1 the search field, 2 words (recent searches),
+    // 3 one wide card.
+    kind: int,
+    title: string,
+    y: length,
+    cards: [Card],
+}
+
+export struct Button {
+    label: string,
+    icon: string,
+    filled: bool,
+}
+
 export global Glyphs {
     out property <string> prev: "M19 20L9 12l10-8zM5 19V5";
     out property <string> next: "M5 4l10 8-10 8zM19 5v14";
     out property <string> shuffle: "M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5";
     out property <string> repeat: "M17 1l4 4-4 4M3 11V9a4 4 0 0 1 4-4h14M7 23l-4-4 4-4M21 13v2a4 4 0 0 1-4 4H3";
+    out property <string> heart: "M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 0 0 0-7.8z";
+    out property <string> queue: "M3 6h13M3 12h13M3 18h9M19 14v7M16 18h6";
+    out property <string> person: "M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M8 7a4 4 0 1 0 8 0a4 4 0 1 0-8 0";
+    out property <string> album: "M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0M9 12a3 3 0 1 0 6 0a3 3 0 1 0 -6 0";
+    out property <string> follow: "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M5 7a4 4 0 1 0 8 0a4 4 0 1 0-8 0M19 8v6M16 11h6";
+    out property <string> spotify: "M5 9c4.5-1.4 9.5-1 13.5 1.2M6 12.6c3.8-1.1 7.8-.8 11 1M7 16c3-.8 6-.6 8.5.8";
+}
+
+global Ui {
+    out property <color> green: #1ED760;
+    out property <string> font: Theme.ui-font;
+}
+
+// ---------------------------------------------------------------------
+// Pieces.
+
+// Music's picture: a cover, or its colour and initials. Focused, it grows
+// and lifts; the picture is made the grown size, so focusing shows more
+// of it rather than scaling it (the renderer scales by picking pixels).
+component Art {
+    in property <Card> card;
+    in property <length> size;
+    in property <bool> focused;
+    in property <float> grow-factor: 1.1;
+    property <length> grow: root.focused ? root.size * (root.grow-factor - 1) : 0px;
+    animate grow { duration: Theme.focus-move; easing: Theme.ease; }
+    width: root.size;
+    height: root.size;
+    Rectangle {
+        x: -root.grow / 2;
+        y: -root.grow / 2;
+        width: root.size + root.grow;
+        height: self.width;
+        border-radius: root.card.kind == 1 ? self.width / 2 : 12px;
+        background: root.card.color;
+        drop-shadow-offset-y: root.focused ? 22px : 6px;
+        drop-shadow-blur: root.focused ? 48px : 14px;
+        drop-shadow-color: root.focused ? #000000B0 : #00000060;
+        clip: true;
+        if root.card.has-picture: Image {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: root.size * root.grow-factor;
+            height: self.width;
+            source: root.card.picture;
+            image-fit: ImageFit.cover;
+        }
+        if !root.card.has-picture && root.card.kind != 4: Text {
+            text: root.card.mono;
+            color: #FFFFFFE0;
+            font-family: Ui.font;
+            font-size: root.size * 0.3;
+            font-weight: 800;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        // The light on a focused tile.
+        if root.focused: Rectangle {
+            background: @linear-gradient(160deg, #FFFFFF26 0%, #FFFFFF00 45%);
+        }
+    }
+}
+
+// A tile: the picture, its name and what it is under it.
+component Tile {
+    in property <Card> card;
+    in property <bool> focused;
+    in property <length> size: 300px;
+    width: root.size;
+    height: root.size + 92px;
+    Art {
+        x: 0;
+        y: 0;
+        card: root.card;
+        size: root.size;
+        focused: root.focused;
+    }
+    property <length> lift: root.focused ? root.size * 0.05 : 0px;
+    animate lift { duration: Theme.focus-move; easing: Theme.ease; }
+    if root.card.playing: Icon {
+        x: root.card.kind == 1 ? (root.size - t.preferred-width - 30px) / 2 : 0px;
+        y: root.size + 22px + root.lift;
+        data: Icons.waveform;
+        size: 22px;
+        color: Ui.green;
+    }
+    t := Text {
+        x: root.card.playing && root.card.kind != 1 ? 30px : 0px;
+        y: root.size + 18px + root.lift;
+        width: root.size - self.x;
+        text: root.card.title;
+        color: root.focused ? Theme.text : #E6E9EE;
+        font-size: 24px;
+        font-weight: 600;
+        overflow: elide;
+        horizontal-alignment: root.card.kind == 1 ? center : left;
+    }
+    Text {
+        y: root.size + 52px + root.lift;
+        width: root.size;
+        text: root.card.subtitle;
+        color: Theme.text-3;
+        font-size: 20px;
+        overflow: elide;
+        horizontal-alignment: root.card.kind == 1 ? center : left;
+    }
+}
+
+// A word to tap: a recent search.
+component Chip {
+    in property <string> label;
+    in property <bool> focused;
+    height: 64px;
+    width: t.preferred-width + 92px;
+    property <length> grow: root.focused ? 4px : 0px;
+    animate grow { duration: Theme.focus-move; easing: Theme.ease; }
+    Rectangle {
+        x: -root.grow;
+        y: -root.grow;
+        width: root.width + 2 * root.grow;
+        height: root.height + 2 * root.grow;
+        border-radius: self.height / 2;
+        background: root.focused ? Theme.focus : Theme.surface-2;
+        drop-shadow-offset-y: root.focused ? 10px : 0px;
+        drop-shadow-blur: root.focused ? 28px : 0px;
+        drop-shadow-color: #00000080;
+    }
+    Icon {
+        x: 24px;
+        y: (root.height - self.height) / 2;
+        data: Icons.search;
+        size: 22px;
+        color: root.focused ? Theme.ground : Theme.text-3;
+    }
+    t := Text {
+        x: 60px;
+        y: (root.height - self.height) / 2;
+        text: root.label;
+        color: root.focused ? Theme.ground : Theme.text;
+        font-size: 24px;
+        font-weight: 500;
+    }
+}
+
+// A pill button with an icon: Play, Shuffle, Add to Up Next…
+component Pill {
+    in property <string> label;
+    in property <string> icon;
+    in property <bool> filled;
+    in property <bool> focused;
+    height: 72px;
+    width: root.label == "" ? 72px : t.preferred-width + 112px;
+    property <length> grow: root.focused ? 4px : 0px;
+    animate grow { duration: Theme.focus-move; easing: Theme.ease; }
+    Rectangle {
+        x: -root.grow;
+        y: -root.grow;
+        width: root.width + 2 * root.grow;
+        height: root.height + 2 * root.grow;
+        border-radius: self.height / 2;
+        background: root.focused ? Theme.focus : #FFFFFF1F;
+        drop-shadow-offset-y: root.focused ? 12px : 0px;
+        drop-shadow-blur: root.focused ? 32px : 0px;
+        drop-shadow-color: #00000090;
+    }
+    Icon {
+        x: root.label == "" ? (root.width - self.width) / 2 : 36px;
+        y: (root.height - self.height) / 2;
+        data: root.icon;
+        size: 28px;
+        filled: root.filled;
+        color: root.focused ? Theme.ground : Theme.text;
+    }
+    t := Text {
+        x: 78px;
+        y: (root.height - self.height) / 2;
+        visible: root.label != "";
+        text: root.label;
+        color: root.focused ? Theme.ground : Theme.text;
+        font-size: 26px;
+        font-weight: 600;
+    }
+}
+
+// A round control under the player's bar.
+component Control {
+    in property <string> icon;
+    in property <bool> focused;
+    in property <bool> filled;
+    in property <bool> on;
+    in property <bool> toggle;
+    in property <string> badge;
+    in property <length> size: 84px;
+    width: root.size;
+    height: root.size + 16px;
+    property <length> grow: root.focused ? root.size * 0.12 : 0px;
+    animate grow { duration: Theme.focus-move; easing: Theme.ease; }
+    Rectangle {
+        x: -root.grow / 2;
+        y: -root.grow / 2;
+        width: root.size + root.grow;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: root.focused ? Theme.focus : transparent;
+        drop-shadow-offset-y: root.focused ? 12px : 0px;
+        drop-shadow-blur: root.focused ? 30px : 0px;
+        drop-shadow-color: #00000090;
+    }
+    Icon {
+        x: (root.size - self.width) / 2;
+        y: (root.size - self.height) / 2;
+        data: root.icon;
+        size: root.size * 0.42;
+        filled: root.filled;
+        color: root.focused ? Theme.ground : (root.toggle && !root.on ? #FFFFFF99 : Theme.text);
+    }
+    if root.badge != "": Text {
+        x: root.size * 0.62;
+        y: root.size * 0.14;
+        text: root.badge;
+        font-size: 16px;
+        font-weight: 800;
+        color: root.focused ? Theme.ground : Theme.text;
+    }
+    Rectangle {
+        x: (root.size - 6px) / 2;
+        y: root.size + 8px;
+        width: 6px;
+        height: 6px;
+        border-radius: 3px;
+        background: root.toggle && root.on ? Theme.text : transparent;
+    }
+}
+
+// A song in a list: its number or picture, name, artists, length.
+component TrackRow {
+    in property <Card> card;
+    in property <bool> focused;
+    in property <bool> numbered;
+    height: 76px;
+    Rectangle {
+        border-radius: 14px;
+        background: root.focused ? Theme.focus : transparent;
+        drop-shadow-offset-y: root.focused ? 10px : 0px;
+        drop-shadow-blur: root.focused ? 28px : 0px;
+        drop-shadow-color: #00000080;
+    }
+    HorizontalLayout {
+        padding-left: 20px;
+        padding-right: 28px;
+        spacing: 22px;
+        Rectangle {
+            width: 56px;
+            if root.card.playing: Icon {
+                x: 14px;
+                y: (parent.height - self.height) / 2;
+                data: Icons.waveform;
+                size: 28px;
+                color: root.focused ? #0E8A3E : Ui.green;
+            }
+            if !root.card.playing && root.numbered: Text {
+                width: 100%;
+                height: 100%;
+                text: root.card.number;
+                color: root.focused ? Theme.on-focus-2 : Theme.text-3;
+                font-size: 24px;
+                font-weight: 500;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            if !root.card.playing && !root.numbered: Rectangle {
+                y: 10px;
+                width: 56px;
+                height: 56px;
+                border-radius: root.card.kind == 1 ? 28px : 8px;
+                background: root.card.color;
+                clip: true;
+                if root.card.has-picture: Image {
+                    width: 100%;
+                    height: 100%;
+                    source: root.card.picture;
+                    image-fit: ImageFit.cover;
+                }
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: root.card.title;
+                color: root.focused ? Theme.ground : (root.card.playing ? Ui.green : Theme.text);
+                font-size: 24px;
+                font-weight: root.focused ? 600 : 500;
+                overflow: elide;
+            }
+            if root.card.subtitle != "": HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                if root.card.explicit: Rectangle {
+                    y: 3px;
+                    width: 20px;
+                    height: 20px;
+                    border-radius: 4px;
+                    background: root.focused ? Theme.on-focus-2 : Theme.text-3;
+                    Text {
+                        text: "E";
+                        color: root.focused ? Theme.focus : Theme.ground;
+                        font-size: 13px;
+                        font-weight: 800;
+                    }
+                }
+                Text {
+                    text: root.card.subtitle;
+                    color: root.focused ? Theme.on-focus-2 : Theme.text-3;
+                    font-size: 20px;
+                    overflow: elide;
+                }
+            }
+        }
+        Text {
+            text: root.card.duration;
+            color: root.focused ? Theme.on-focus-2 : Theme.text-3;
+            font-size: 22px;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// The blurred picture behind a page, dimmed so words read on it.
+component Backdrop {
+    in property <bool> has-picture;
+    in property <image> picture;
+    in property <color> tint;
+    Rectangle {
+        background: @linear-gradient(180deg, root.tint 0%, Theme.ground 100%);
+    }
+    if root.has-picture: Image {
+        width: 100%;
+        height: 100%;
+        source: root.picture;
+        image-fit: fill;
+    }
+    Rectangle {
+        background: @linear-gradient(180deg, #0B0D1026 0%, #0B0D1080 55%, #0B0D10F0 100%);
+    }
 }
 
 component Heading inherits Text {
     color: Theme.text;
-    font-family: Theme.display-font;
+    font-family: Ui.font;
     font-size: 64px;
-    font-weight: 600;
+    font-weight: 700;
     wrap: word-wrap;
 }
 
 component Body inherits Text {
     color: Theme.text-2;
-    font-family: Theme.ui-font;
+    font-family: Ui.font;
     font-size: 30px;
     wrap: word-wrap;
 }
 
-component NavButton {
+// ---------------------------------------------------------------------
+// The tab bar: Home, Search, Library, Settings; what plays on the right.
+
+component TabLabel {
     in property <string> label;
     in property <string> icon;
     in property <bool> focused;
-    width: 190px;
-    height: 58px;
+    in property <bool> current;
+    height: 60px;
+    width: root.label == "" ? 60px : t.preferred-width + 56px;
+    property <length> grow: root.focused ? 3px : 0px;
+    animate grow { duration: Theme.focus-move; easing: Theme.ease; }
     Rectangle {
-        border-radius: 29px;
-        background: root.focused ? Theme.focus : Theme.surface-2;
+        x: -root.grow;
+        y: -root.grow;
+        width: root.width + 2 * root.grow;
+        height: root.height + 2 * root.grow;
+        border-radius: self.height / 2;
+        background: root.focused ? Theme.focus : root.current ? #FFFFFF26 : transparent;
+        drop-shadow-offset-y: root.focused ? 10px : 0px;
+        drop-shadow-blur: root.focused ? 26px : 0px;
+        drop-shadow-color: #00000090;
     }
-    HorizontalLayout {
-        alignment: center;
-        spacing: 10px;
-        Icon {
-            data: root.icon;
-            size: 24px;
-            color: root.focused ? Theme.ground : Theme.text-2;
-        }
-        Text {
-            text: root.label;
-            color: root.focused ? Theme.ground : Theme.text;
-            font-size: 22px;
-            font-weight: 600;
-            vertical-alignment: center;
-        }
+    if root.label == "": Icon {
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        data: root.icon;
+        size: 28px;
+        color: root.focused ? Theme.ground : root.current ? Theme.text : Theme.text-2;
+    }
+    t := Text {
+        x: 28px;
+        y: (root.height - self.height) / 2;
+        visible: root.label != "";
+        text: root.label;
+        color: root.focused ? Theme.ground : root.current ? Theme.text : Theme.text-2;
+        font-size: 26px;
+        font-weight: root.focused || root.current ? 600 : 500;
     }
 }
 
-component MusicTile {
-    in property <MusicCard> item;
+component NowPlayingPill {
     in property <bool> focused;
-    width: 360px;
-    height: 450px;
-    property <float> scale: root.focused ? 1.04 : 1.0;
-    animate scale { duration: Theme.focus-move; easing: Theme.ease; }
+    in property <bool> playing;
+    in property <string> title;
+    in property <string> by;
+    in property <bool> has-cover;
+    in property <image> cover;
+    height: 64px;
+    width: 380px;
+    property <length> grow: root.focused ? 3px : 0px;
+    animate grow { duration: Theme.focus-move; easing: Theme.ease; }
     Rectangle {
-        x: 0;
-        y: 0;
-        width: 360px;
-        height: 360px;
-        transform-scale-x: root.scale;
-        transform-scale-y: root.scale;
-        border-radius: Theme.radius-tile;
-        background: root.item.color;
+        x: -root.grow;
+        y: -root.grow;
+        width: root.width + 2 * root.grow;
+        height: root.height + 2 * root.grow;
+        border-radius: self.height / 2;
+        background: root.focused ? Theme.focus : #FFFFFF1A;
+        drop-shadow-offset-y: root.focused ? 10px : 0px;
+        drop-shadow-blur: root.focused ? 26px : 0px;
+        drop-shadow-color: #00000090;
+    }
+    Rectangle {
+        x: 8px;
+        y: 8px;
+        width: 48px;
+        height: 48px;
+        border-radius: 24px;
+        background: #1DB954;
         clip: true;
-        if root.item.has-picture: Image {
+        if root.has-cover: Image {
             width: 100%;
             height: 100%;
-            source: root.item.picture;
+            source: root.cover;
             image-fit: ImageFit.cover;
         }
-        if !root.item.has-picture: Text {
-            text: root.item.mono;
-            color: white;
-            font-family: Theme.display-font;
-            font-size: 112px;
-            font-weight: 700;
-            horizontal-alignment: center;
-            vertical-alignment: center;
+    }
+    VerticalLayout {
+        x: 72px;
+        width: root.width - 72px - 60px;
+        alignment: center;
+        Text {
+            text: root.title;
+            color: root.focused ? Theme.ground : Theme.text;
+            font-size: 20px;
+            font-weight: 600;
+            overflow: elide;
         }
-        Rectangle {
-            width: 100%;
-            height: 100%;
-            border-width: root.focused ? 6px : 0px;
-            border-color: Theme.focus;
-            border-radius: Theme.radius-tile;
-            background: transparent;
+        Text {
+            text: root.by;
+            color: root.focused ? Theme.on-focus-2 : Theme.text-3;
+            font-size: 17px;
+            overflow: elide;
         }
     }
-    Text {
-        y: 382px;
-        width: 360px;
-        text: root.item.title;
-        color: Theme.text;
-        font-size: 26px;
-        font-weight: 600;
-        overflow: elide;
-    }
-    Text {
-        y: 416px;
-        width: 360px;
-        text: root.item.subtitle != "" ? root.item.subtitle : root.item.kind;
-        color: Theme.text-3;
-        font-size: 22px;
-        overflow: elide;
+    Icon {
+        x: root.width - 46px;
+        y: (root.height - self.height) / 2;
+        data: root.playing ? Icons.waveform : Icons.pause;
+        filled: !root.playing;
+        size: 22px;
+        color: root.focused ? #0E8A3E : Ui.green;
     }
 }
 
-// A control under the progress bar; a dot under it when it is on.
-component Control {
-    in property <string> icon;
-    in property <bool> focused;
-    in property <bool> on: true;
-    in property <bool> toggle;
-    in property <bool> big;
-    in property <string> badge;
-    width: root.big ? 96px : 72px;
-    height: self.width + 18px;
-    IconButton {
-        y: 0;
-        size: root.width;
-        icon: root.icon;
-        focused: root.focused;
-        color: root.on ? Theme.text : Theme.text-2;
-    }
-    if root.badge != "": Text {
-        x: root.width - 22px;
-        y: 2px;
-        text: root.badge;
-        font-size: 18px;
-        font-weight: 700;
-        color: root.focused ? Theme.ground : Theme.text;
-    }
-    Rectangle {
-        y: root.width + 8px;
-        x: (root.width - 8px) / 2;
-        width: 8px;
-        height: 8px;
-        border-radius: 4px;
-        background: root.toggle && root.on ? #D9480F : transparent;
-    }
-}
+// ---------------------------------------------------------------------
 
 export component EncoreWindow inherits Window {
     preferred-width: 1920px;
     preferred-height: 1080px;
     background: Theme.ground;
-    default-font-family: Theme.ui-font;
+    default-font-family: Ui.font;
+    title: "Encore";
 
     in property <bool> reduce-motion;
-    in property <int> place; // 0 setup, 1 status, 2 waiting, 3 home, 4 playing, 5 detail, 6 queue, 7 link, 8 settings
+    in property <int> place;
     in property <string> device-name;
-    in property <int> focused-control;
 
-    // Setting up.
+    // Setting up, Soloist's state, pairing.
     in property <image> qr;
     in property <string> url;
-
-    // Soloist's state.
     in property <string> status-title;
     in property <string> status-text;
     in property <bool> busy;
-    in property <string> action; // a button, if any
+    in property <string> action;
+    in property <int> setup-focus;
 
-    // What plays.
+    // Browse: the tab bar and the rows under it.
+    in property <int> tab; // 0 Home, 1 Search, 2 Library, 3 Settings
+    in property <bool> on-bar;
+    in property <int> bar-focus; // the tabs, then 4 what plays
+    in property <[Row]> rows;
+    in property <[int]> firsts; // each row's first visible tile
+    in property <int> row-focus;
+    in property <int> col-focus;
+    in property <length> scroll;
+    in property <string> rows-note; // under the rows: nothing found, offline
+    in property <[SettingRow]> settings;
+    in property <string> about;
+
+    // What plays (the bar's pill, now playing, up next).
+    in property <bool> has-track;
     in property <bool> has-cover;
     in property <image> cover;
+    in property <bool> has-backdrop;
+    in property <image> backdrop;
+    in property <color> tint: #1E2228;
     in property <string> track-title;
     in property <string> by;
     in property <string> album;
@@ -201,24 +572,35 @@ export component EncoreWindow inherits Window {
     in property <bool> playing;
     in property <float> progress;
     in property <string> elapsed;
-    in property <string> total;
+    in property <string> remaining;
     in property <bool> shuffle;
     in property <int> repeat; // 0 off, 1 the context, 2 the track
-    in property <[QueueRow]> queue;
+    in property <bool> liked;
+    in property <bool> can-like;
+    in property <int> np-row; // 0 the bar (seeking), 1 the controls
+    in property <int> np-focus;
     in property <string> warning;
+    in property <[Card]> up-next;
+    in property <int> queue-focus;
 
-    // The music app around the player.
-    in property <[MusicCard]> recent;
-    in property <MusicCard> detail;
-    in property <[MusicCard]> full-queue;
-    in property <string> link-error;
-    in property <bool> mini-has-track;
-    in property <image> mini-cover;
-    in property <bool> mini-has-cover;
+    // A page: an album, a playlist, an artist, a show, a song.
+    in property <Card> page-card;
+    in property <string> page-kind;
+    in property <string> page-meta;
+    in property <string> page-text;
+    in property <[Button]> page-buttons;
+    in property <[Card]> page-tracks;
+    in property <int> page-albums-at: -1; // where an artist's albums start
+    in property <bool> page-numbered;
+    in property <bool> page-on-list;
+    in property <int> page-focus;
+    in property <bool> page-has-backdrop;
+    in property <image> page-backdrop;
+    in property <color> page-tint: #1E2228;
+    in property <bool> page-loading;
 
-    // Settings.
-    in property <[SettingRow]> rows;
-    in property <string> about;
+    // Sign in.
+    in property <image> account-qr;
 
     init => {
         Theme.reduce-motion = root.reduce-motion;
@@ -227,64 +609,56 @@ export component EncoreWindow inherits Window {
         Theme.reduce-motion = root.reduce-motion;
     }
 
-    // The app's name, top left, on every screen.
-    HorizontalLayout {
-        x: Theme.margin-x;
-        y: Theme.margin-y;
-        height: 48px;
-        spacing: 16px;
+    // -- 0: setting up ---------------------------------------------------
+    if root.place == 0: Rectangle {
         Rectangle {
-            width: 40px;
-            height: 40px;
-            y: 4px;
-            border-radius: 10px;
-            background: #D9480F;
+            x: 96px;
+            y: 120px;
+            width: 72px;
+            height: 72px;
+            border-radius: 18px;
+            background: #1DB954;
             Icon {
+                x: 16px;
+                y: 16px;
                 data: Icons.music;
-                size: 24px;
+                size: 40px;
                 color: white;
             }
         }
-        Text {
-            text: "Encore";
-            color: Theme.text;
-            font-family: Theme.display-font;
-            font-size: 34px;
-            font-weight: 600;
-            vertical-alignment: center;
-        }
-    }
-
-    if root.place == 0: Rectangle {
         Heading {
-            x: Theme.margin-x;
-            y: 220px;
-            width: 980px;
+            x: 96px;
+            y: 236px;
+            width: 1000px;
             text: "Spotify on this TV";
+            font-size: 72px;
         }
         Body {
-            x: Theme.margin-x;
-            y: 330px;
-            width: 980px;
-            text: root.url != "" ?
-                "1.  Scan the code with your phone.\n2.  On Spotify for Developers, a Premium account makes a Soloist key: paste it on that page.\n3.  Then anyone at home picks “" + root.device-name + "” in the Spotify app, Free or Premium." :
-                "Phone setup needs a reachable address on your home network. You can enter a Soloist key from Spotify for Developers using the remote.";
+            x: 96px;
+            y: 350px;
+            width: 960px;
+            text: root.url != ""
+                ? "Scan the code with your phone. On Spotify for Developers, a Premium account makes a Soloist key once: paste it on that page.\n\nThen anyone at home picks “" + root.device-name + "” in the Spotify app."
+                : "Make a Soloist key on Spotify for Developers with a Premium account, then type it here with the remote.";
         }
         ListRow {
-            x: Theme.margin-x;
-            y: 640px;
+            x: 96px;
+            y: 700px;
             width: 720px;
             label: "Type the key on the TV";
             icon: Icons.keyboard;
-            focused: root.focused-control == 0;
+            focused: root.setup-focus == 0;
         }
         if root.url != "": Rectangle {
-            x: 1260px;
-            y: 220px;
+            x: 1264px;
+            y: 200px;
             width: 520px;
             height: 520px;
             border-radius: Theme.radius-panel;
             background: white;
+            drop-shadow-offset-y: 24px;
+            drop-shadow-blur: 60px;
+            drop-shadow-color: #00000080;
             Image {
                 x: 30px;
                 y: 30px;
@@ -295,8 +669,8 @@ export component EncoreWindow inherits Window {
             }
         }
         if root.url != "": Text {
-            x: 1260px;
-            y: 764px;
+            x: 1264px;
+            y: 750px;
             width: 520px;
             text: root.url;
             color: Theme.text-3;
@@ -306,21 +680,22 @@ export component EncoreWindow inherits Window {
         }
     }
 
+    // -- 1: Soloist's state ---------------------------------------------
     if root.place == 1: Rectangle {
         Heading {
-            x: Theme.margin-x;
+            x: 96px;
             y: 360px;
             width: 1300px;
             text: root.status-title;
         }
         Body {
-            x: Theme.margin-x;
-            y: 470px;
+            x: 96px;
+            y: 460px;
             width: 1100px;
             text: root.status-text;
         }
         if root.busy: Rectangle {
-            x: Theme.margin-x;
+            x: 96px;
             y: 600px;
             width: 480px;
             height: 8px;
@@ -335,195 +710,440 @@ export component EncoreWindow inherits Window {
             }
         }
         if root.action != "": ListRow {
-            x: Theme.margin-x;
+            x: 96px;
             y: 620px;
             width: 640px;
             label: root.action;
             icon: Icons.restart;
-            focused: root.focused-control == 0;
+            focused: root.setup-focus == 0;
         }
     }
 
+    // -- 2: pair once from a phone ----------------------------------------
     if root.place == 2: Rectangle {
-        Icon {
-            x: Theme.margin-x;
-            y: 300px;
-            data: Icons.phone;
-            size: 96px;
-            color: #D9480F;
+        Rectangle {
+            x: 1180px;
+            y: 230px;
+            width: 560px;
+            height: 560px;
+            border-radius: 280px;
+            background: @radial-gradient(circle, #1DB95440 0%, #1DB95400 70%);
+            Icon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                data: Icons.phone;
+                size: 220px;
+                color: Ui.green;
+            }
         }
         Heading {
-            x: Theme.margin-x;
-            y: 430px;
-            width: 1400px;
-            text: "Play from your phone";
+            x: 96px;
+            y: 300px;
+            width: 1000px;
+            text: "Pick this TV once from your phone";
         }
         Body {
-            x: Theme.margin-x;
-            y: 540px;
-            width: 1200px;
-            text: "Open Spotify, tap the devices icon and pick “" + root.device-name + "”. The music plays here while Encore is open.";
+            x: 96px;
+            y: 470px;
+            width: 960px;
+            text: "Open Spotify, tap the devices icon and choose “" + root.device-name + "”. After that, browse and play everything right here with the remote.";
         }
         ListRow {
-            x: Theme.margin-x;
+            x: 96px;
             y: 700px;
             width: 480px;
             label: "Settings";
             icon: Icons.gear;
-            focused: root.focused-control == 0;
+            focused: root.setup-focus == 0;
         }
     }
 
+    // -- 3: browse ---------------------------------------------------------
     if root.place == 3: Rectangle {
-        Heading {
-            x: Theme.margin-x;
-            y: 150px;
-            text: "Your music";
-            font-size: 56px;
-        }
-        Text {
-            x: Theme.margin-x;
-            y: 225px;
-            text: "What you've played here, your queue, and anything you open from Spotify.";
-            color: Theme.text-2;
-            font-size: 26px;
-        }
-        HorizontalLayout {
-            x: Theme.margin-x;
-            y: 290px;
-            spacing: 16px;
-            NavButton {
-                label: "Open link";
-                icon: Icons.search;
-                focused: root.focused-control == 0;
-            }
-            NavButton {
-                label: "Queue";
-                icon: Icons.chapters;
-                focused: root.focused-control == 1;
-            }
-            NavButton {
-                label: "Playing";
-                icon: Icons.play;
-                focused: root.focused-control == 2;
-            }
-            NavButton {
-                label: "Settings";
-                icon: Icons.gear;
-                focused: root.focused-control == 3;
-            }
-        }
-        Text {
-            x: Theme.margin-x;
-            y: 392px;
-            text: "Recently played";
-            color: Theme.text;
-            font-size: 30px;
-            font-weight: 600;
-        }
-        HorizontalLayout {
-            x: Theme.margin-x;
-            y: 450px;
-            spacing: 40px;
-            for card[i] in root.recent: MusicTile {
-                item: card;
-                focused: root.focused-control == i + 4;
-            }
-        }
-        if root.recent.length == 0: Text {
-            x: Theme.margin-x;
-            y: 550px;
-            width: 1000px;
-            text: "Play something from Spotify, or choose Open link to start an album, playlist, track, artist or podcast.";
-            color: Theme.text-2;
-            font-size: 28px;
-            wrap: word-wrap;
-        }
-        if root.mini-has-track: Rectangle {
-            x: Theme.margin-x;
-            y: 944px;
-            width: root.width - 2 * Theme.margin-x;
-            height: 104px;
-            border-radius: 24px;
-            background: Theme.surface-2;
-            Rectangle {
-                x: 12px;
-                y: 12px;
-                width: 80px;
-                height: 80px;
-                border-radius: 16px;
-                background: #D9480F;
-                clip: true;
-                if root.mini-has-cover: Image {
-                    width: 100%;
-                    height: 100%;
-                    source: root.mini-cover;
-                    image-fit: ImageFit.cover;
+        property <bool> bar-shown: root.on-bar || root.scroll == 0;
+        property <length> bar-y: self.bar-shown ? 0px : -140px;
+        animate bar-y { duration: Theme.row-scroll; easing: Theme.ease; }
+
+        // The rows.
+        if root.tab != 3: Rectangle {
+            property <length> top: 150px - root.scroll;
+            animate top { duration: Theme.row-scroll; easing: Theme.ease; }
+            for row[r] in root.rows: Rectangle {
+                visible: root.scroll == 0 || r >= root.row-focus;
+                x: 0;
+                y: parent.top + row.y;
+                width: root.width;
+                height: row.kind == 0 ? 470px : row.kind == 1 ? 110px : row.kind == 2 ? 130px : 200px;
+
+                if row.kind == 0 || row.kind == 2: Text {
+                    x: 96px;
+                    y: 0;
+                    text: row.title;
+                    color: Theme.text;
+                    font-size: 30px;
+                    font-weight: 700;
                 }
-                if !root.mini-has-cover: Icon {
-                    x: 28px;
-                    y: 28px;
+                // A shelf of tiles, scrolled to keep the focus in view.
+                if row.kind == 0: Rectangle {
+                    property <length> shift: 0px - root.firsts[r] * 340px;
+                    animate shift { duration: Theme.row-scroll; easing: Theme.ease; }
+                    for card[c] in row.cards: Tile {
+                        x: 96px + c * 340px + parent.shift;
+                        y: 70px;
+                        card: card;
+                        focused: !root.on-bar && root.row-focus == r && root.col-focus == c;
+                    }
+                }
+                if row.kind == 1: Rectangle {
+                    property <bool> f: !root.on-bar && root.row-focus == r;
+                    x: 96px;
+                    y: 8px;
+                    width: 1100px;
+                    height: 88px;
+                    border-radius: 44px;
+                    background: self.f ? Theme.focus : Theme.surface-2;
+                    drop-shadow-offset-y: self.f ? 14px : 0px;
+                    drop-shadow-blur: self.f ? 34px : 0px;
+                    drop-shadow-color: #00000090;
+                    Icon {
+                        x: 34px;
+                        y: (parent.height - self.height) / 2;
+                        data: Icons.search;
+                        size: 32px;
+                        color: parent.f ? Theme.ground : Theme.text-2;
+                    }
+                    Text {
+                        x: 90px;
+                        y: (parent.height - self.height) / 2;
+                        width: parent.width - 130px;
+                        text: row.title;
+                        color: parent.f ? Theme.ground : (row.cards.length > 0 ? Theme.text : Theme.text-3);
+                        font-size: 30px;
+                        font-weight: 500;
+                        overflow: elide;
+                    }
+                }
+                if row.kind == 2: HorizontalLayout {
+                    x: 96px;
+                    y: 56px;
+                    height: 64px;
+                    spacing: 20px;
+                    alignment: start;
+                    for card[c] in row.cards: Chip {
+                        label: card.title;
+                        focused: !root.on-bar && root.row-focus == r && root.col-focus == c;
+                    }
+                }
+                // One wide card: sign in, try again.
+                if row.kind == 3: Rectangle {
+                    property <bool> f: !root.on-bar && root.row-focus == r;
+                    property <length> grow: self.f ? 8px : 0px;
+                    animate grow { duration: Theme.focus-move; easing: Theme.ease; }
+                    x: 96px - self.grow;
+                    y: 0px - self.grow;
+                    width: 1728px + 2 * self.grow;
+                    height: 180px + 2 * self.grow;
+                    border-radius: 24px;
+                    background: @linear-gradient(110deg, #1DB954 0%, #0E6B33 55%, #0B3F20 100%);
+                    drop-shadow-offset-y: self.f ? 20px : 6px;
+                    drop-shadow-blur: self.f ? 48px : 14px;
+                    drop-shadow-color: #000000A0;
+                    border-width: self.f ? 4px : 0px;
+                    border-color: Theme.focus;
+                    Icon {
+                        x: 56px;
+                        y: (parent.height - self.height) / 2;
+                        data: Glyphs.spotify;
+                        size: 80px;
+                        color: white;
+                    }
+                    VerticalLayout {
+                        x: 180px;
+                        width: parent.width - 260px;
+                        alignment: center;
+                        spacing: 6px;
+                        Text {
+                            text: row.cards[0].title;
+                            color: white;
+                            font-size: 36px;
+                            font-weight: 700;
+                        }
+                        Text {
+                            text: row.cards[0].subtitle;
+                            color: #FFFFFFCC;
+                            font-size: 24px;
+                            wrap: word-wrap;
+                        }
+                    }
+                    Icon {
+                        x: parent.width - 80px;
+                        y: (parent.height - self.height) / 2;
+                        data: Icons.chevron-right;
+                        size: 36px;
+                        color: white;
+                    }
+                }
+            }
+            if root.rows-note != "": Text {
+                x: 96px;
+                y: parent.top + (root.rows.length > 0 ? root.rows[root.rows.length - 1].y + (root.rows[root.rows.length - 1].kind == 0 ? 480px : 140px) : 40px);
+                width: 1300px;
+                text: root.rows-note;
+                color: Theme.text-2;
+                font-size: 28px;
+                wrap: word-wrap;
+            }
+        }
+
+        // Settings.
+        if root.tab == 3: Rectangle {
+            Text {
+                x: 96px;
+                y: 160px;
+                text: "Settings";
+                color: Theme.text;
+                font-size: 56px;
+                font-weight: 700;
+            }
+            VerticalLayout {
+                x: 96px;
+                y: 260px;
+                width: 980px;
+                spacing: 16px;
+                alignment: start;
+                for s[i] in root.settings: ListRow {
+                    label: s.label;
+                    value: s.value;
+                    description: s.description;
+                    icon: s.icon;
+                    kind: s.kind;
+                    tone: s.tone;
+                    focused: !root.on-bar && root.row-focus == i;
+                }
+            }
+            Rectangle {
+                x: 1200px;
+                y: 260px;
+                width: 624px;
+                height: about-text.preferred-height + 64px;
+                border-radius: Theme.radius-panel;
+                background: Theme.surface-1;
+                border-width: 2px;
+                border-color: Theme.line;
+                about-text := Text {
+                    x: 32px;
+                    y: 32px;
+                    width: parent.width - 64px;
+                    text: root.about;
+                    color: Theme.text-2;
+                    font-size: 24px;
+                    wrap: word-wrap;
+                }
+            }
+        }
+
+        // The bar, over the rows: it slides away as they scroll.
+        Rectangle {
+            y: parent.bar-y;
+            height: 140px;
+            background: @linear-gradient(180deg, #0B0D10 0%, #0B0D10E6 70%, #0B0D1000 100%);
+            Rectangle {
+                x: 96px;
+                y: 44px;
+                width: 48px;
+                height: 48px;
+                border-radius: 12px;
+                background: #1DB954;
+                Icon {
+                    x: 10px;
+                    y: 10px;
                     data: Icons.music;
-                    size: 24px;
+                    size: 28px;
                     color: white;
                 }
             }
-            VerticalLayout {
-                x: 116px;
-                y: 20px;
-                width: 900px;
-                spacing: 2px;
-                Text {
-                    text: root.track-title;
-                    color: Theme.text;
-                    font-size: 25px;
-                    font-weight: 600;
-                    overflow: elide;
+            HorizontalLayout {
+                x: (root.width - self.preferred-width) / 2;
+                y: 38px;
+                height: 60px;
+                spacing: 8px;
+                TabLabel {
+                    label: "Home";
+                    current: root.tab == 0;
+                    focused: root.on-bar && root.bar-focus == 0;
                 }
-                Text {
-                    text: root.by;
-                    color: Theme.text-3;
-                    font-size: 21px;
-                    overflow: elide;
+                TabLabel {
+                    label: "Search";
+                    current: root.tab == 1;
+                    focused: root.on-bar && root.bar-focus == 1;
+                }
+                TabLabel {
+                    label: "Library";
+                    current: root.tab == 2;
+                    focused: root.on-bar && root.bar-focus == 2;
+                }
+                TabLabel {
+                    icon: Icons.gear;
+                    current: root.tab == 3;
+                    focused: root.on-bar && root.bar-focus == 3;
                 }
             }
-            Control {
-                x: root.width - 240px;
-                y: 6px;
-                icon: root.playing ? Icons.pause : Icons.play;
-                focused: false;
-                big: true;
-            }
-            Rectangle {
-                x: 116px;
-                y: 90px;
-                width: root.width - 2 * Theme.margin-x - 280px;
-                height: 4px;
-                border-radius: 2px;
-                background: Theme.surface-3;
-                Rectangle {
-                    width: parent.width * clamp(root.progress, 0, 1);
-                    height: parent.height;
-                    border-radius: 2px;
-                    background: Theme.text;
-                }
+            if root.has-track: NowPlayingPill {
+                x: root.width - 96px - self.width;
+                y: 36px;
+                focused: root.on-bar && root.bar-focus == 4;
+                playing: root.playing;
+                title: root.track-title;
+                by: root.by;
+                has-cover: root.has-cover;
+                cover: root.cover;
             }
         }
     }
 
-    if root.place == 4: Rectangle {
-        // The cover, or its place.
+    // -- 4: a page (album, playlist, artist, show, song) ------------------
+    if root.place == 4: page := Rectangle {
+        // Down the list: the header slides away and the list has the screen.
+        property <bool> list-up: root.page-on-list && root.page-focus >= 3;
+        property <length> lift: self.list-up ? 540px : 0px;
+        property <int> keep: self.list-up ? 6 : 2;
+        property <length> list-scroll: max(0, root.page-focus - self.keep) * 80px
+            + (root.page-albums-at >= 0 && root.page-focus >= root.page-albums-at && root.page-focus > self.keep ? 70px : 0px);
+        animate lift, list-scroll { duration: Theme.row-scroll; easing: Theme.ease; }
+
+        Backdrop {
+            width: 100%;
+            height: 100%;
+            has-picture: root.page-has-backdrop;
+            picture: root.page-backdrop;
+            tint: root.page-tint;
+        }
         Rectangle {
-            x: Theme.margin-x;
-            y: 200px;
-            width: 600px;
-            height: 600px;
-            border-radius: Theme.radius-tile;
+            y: 0px - page.lift;
+            Art {
+                x: 96px;
+                y: 110px;
+                size: 420px;
+                card: root.page-card;
+                grow-factor: 1.0;
+            }
+            VerticalLayout {
+                x: 580px;
+                y: 110px;
+                width: 1244px;
+                height: 420px;
+                spacing: 10px;
+                alignment: end;
+                Text {
+                    text: root.page-kind;
+                    color: Theme.text-2;
+                    font-size: 22px;
+                    font-weight: 700;
+                    letter-spacing: 1.5px;
+                }
+                Heading {
+                    text: root.page-card.title;
+                    font-size: root.page-card.title.character-count > 30 ? 56px : 72px;
+                    max-height: 170px;
+                    overflow: elide;
+                }
+                Text {
+                    text: root.page-card.subtitle;
+                    color: Theme.text;
+                    font-size: 32px;
+                    font-weight: 500;
+                    overflow: elide;
+                }
+                Text {
+                    text: root.page-meta;
+                    color: Theme.text-2;
+                    font-size: 22px;
+                    overflow: elide;
+                }
+                if root.page-text != "": Text {
+                    text: root.page-text;
+                    color: Theme.text-3;
+                    font-size: 22px;
+                    wrap: word-wrap;
+                    max-height: 60px;
+                    overflow: elide;
+                }
+                HorizontalLayout {
+                    padding-top: 22px;
+                    spacing: 20px;
+                    alignment: start;
+                    for b[i] in root.page-buttons: Pill {
+                        label: b.label;
+                        icon: b.icon;
+                        filled: b.filled;
+                        focused: !root.page-on-list && root.page-focus == i;
+                    }
+                }
+            }
+            // The songs, then an artist's albums.
+            Rectangle {
+                x: 76px;
+                y: 590px;
+                width: 1768px;
+                height: 960px;
+                clip: true;
+                Rectangle {
+                    y: 0px - page.list-scroll;
+                    width: 1768px;
+                    for t[i] in root.page-tracks: Rectangle {
+                        y: i * 80px + (root.page-albums-at >= 0 && i >= root.page-albums-at ? 70px : 0px);
+                        width: 1768px;
+                        height: 76px;
+                        if i == root.page-albums-at: Text {
+                            x: 20px;
+                            y: -58px;
+                            text: "Albums";
+                            color: Theme.text;
+                            font-size: 30px;
+                            font-weight: 700;
+                        }
+                        TrackRow {
+                            width: 1768px;
+                            card: t;
+                            numbered: root.page-numbered && (root.page-albums-at < 0 || i < root.page-albums-at);
+                            focused: root.page-on-list && root.page-focus == i;
+                        }
+                    }
+                }
+            }
+            if root.page-loading && root.page-tracks.length == 0: Text {
+                x: 96px;
+                y: 620px;
+                text: "Loading…";
+                color: Theme.text-3;
+                font-size: 26px;
+            }
+        }
+    }
+
+    // -- 5: now playing -----------------------------------------------------
+    if root.place == 5: Rectangle {
+        Backdrop {
+            width: 100%;
+            height: 100%;
+            has-picture: root.has-backdrop;
+            picture: root.backdrop;
+            tint: root.tint;
+        }
+        Rectangle {
+            x: 150px;
+            y: 170px;
+            width: 640px;
+            height: 640px;
+            border-radius: 18px;
             background: Theme.surface-2;
+            drop-shadow-offset-y: 30px;
+            drop-shadow-blur: 80px;
+            drop-shadow-color: #000000C0;
             clip: true;
             if root.has-cover: Image {
-                width: parent.width;
-                height: parent.height;
+                width: 100%;
+                height: 100%;
                 source: root.cover;
                 image-fit: ImageFit.cover;
             }
@@ -536,156 +1156,157 @@ export component EncoreWindow inherits Window {
             }
         }
         VerticalLayout {
-            x: 776px;
-            y: 220px;
-            width: root.queue.length > 0 ? 600px : 1048px;
-            height: 380px;
+            x: 880px;
+            y: 170px;
+            width: 890px;
+            height: 400px;
             spacing: 12px;
             alignment: end;
             Text {
                 text: root.from;
-                color: Theme.text-3;
-                font-size: 24px;
-                font-weight: 600;
-                letter-spacing: 1px;
+                color: Theme.text-2;
+                font-size: 22px;
+                font-weight: 700;
+                letter-spacing: 1.5px;
+                overflow: elide;
             }
             Heading {
                 text: root.track-title;
-                font-size: root.track-title.character-count > 28 ? 52px : 64px;
-                max-height: 160px;
+                font-size: root.track-title.character-count > 26 ? 56px : 72px;
+                max-height: 180px;
                 overflow: elide;
             }
             HorizontalLayout {
                 spacing: 12px;
                 alignment: start;
                 if root.explicit: Rectangle {
-                    width: 30px;
-                    height: 30px;
-                    y: 6px;
+                    y: 10px;
+                    width: 28px;
+                    height: 28px;
                     border-radius: 6px;
-                    background: Theme.text-3;
+                    background: Theme.text-2;
                     Text {
                         text: "E";
                         color: Theme.ground;
-                        font-size: 20px;
-                        font-weight: 700;
+                        font-size: 18px;
+                        font-weight: 800;
                     }
                 }
                 Text {
                     text: root.by;
-                    color: Theme.text-2;
-                    font-size: 34px;
+                    color: Theme.text;
+                    font-size: 36px;
+                    font-weight: 500;
                     overflow: elide;
                 }
             }
             Text {
                 text: root.album;
-                color: Theme.text-3;
-                font-size: 26px;
+                color: Theme.text-2;
+                font-size: 28px;
                 overflow: elide;
             }
         }
-        // Where it is.
-        Rectangle {
-            x: 776px;
-            y: 640px;
-            width: 1048px;
-            height: 8px;
-            border-radius: 4px;
-            background: Theme.surface-3;
+        // Where it is: Up to here, then Left and Right seek.
+        seek := Rectangle {
+            property <bool> f: root.np-row == 0;
+            x: 880px;
+            y: 618px;
+            width: 890px;
+            height: 50px;
             Rectangle {
-                x: 0;
-                width: parent.width * clamp(root.progress, 0, 1);
-                height: parent.height;
-                border-radius: 4px;
+                y: (parent.height - self.height) / 2;
+                height: seek.f ? 14px : 8px;
+                border-radius: self.height / 2;
+                background: #FFFFFF40;
+                animate height { duration: Theme.focus-move; easing: Theme.ease; }
+                Rectangle {
+                    x: 0;
+                    width: parent.width * clamp(root.progress, 0, 1);
+                    height: parent.height;
+                    border-radius: parent.border-radius;
+                    background: Theme.text;
+                }
+            }
+            if seek.f: Rectangle {
+                x: seek.width * clamp(root.progress, 0, 1) - 14px;
+                y: (seek.height - 28px) / 2;
+                width: 28px;
+                height: 28px;
+                border-radius: 14px;
                 background: Theme.text;
+                drop-shadow-blur: 12px;
+                drop-shadow-color: #00000080;
             }
         }
         Text {
-            x: 776px;
-            y: 662px;
+            x: 880px;
+            y: 672px;
             text: root.elapsed;
             color: Theme.text-2;
             font-size: 22px;
         }
         Text {
-            x: 776px + 1048px - self.width;
-            y: 662px;
-            text: root.total;
+            x: 880px + 890px - self.width;
+            y: 672px;
+            text: root.remaining;
             color: Theme.text-2;
             font-size: 22px;
         }
         HorizontalLayout {
-            x: 776px;
-            y: 720px;
-            spacing: 32px;
-            alignment: start;
+            x: 880px;
+            y: 740px;
+            width: 890px;
+            alignment: space-between;
             Control {
-                y: 12px;
+                y: 10px;
                 icon: Glyphs.shuffle;
                 toggle: true;
                 on: root.shuffle;
-                focused: root.focused-control == 0;
+                focused: root.np-row == 1 && root.np-focus == 0;
             }
             Control {
-                y: 12px;
+                y: 10px;
                 icon: Glyphs.prev;
-                focused: root.focused-control == 1;
+                filled: true;
+                focused: root.np-row == 1 && root.np-focus == 1;
             }
             Control {
+                size: 104px;
                 icon: root.playing ? Icons.pause : Icons.play;
-                big: true;
-                focused: root.focused-control == 2;
+                filled: true;
+                focused: root.np-row == 1 && root.np-focus == 2;
             }
             Control {
-                y: 12px;
+                y: 10px;
                 icon: Glyphs.next;
-                focused: root.focused-control == 3;
+                filled: true;
+                focused: root.np-row == 1 && root.np-focus == 3;
             }
             Control {
-                y: 12px;
+                y: 10px;
                 icon: Glyphs.repeat;
                 toggle: true;
                 on: root.repeat > 0;
                 badge: root.repeat == 2 ? "1" : "";
-                focused: root.focused-control == 4;
+                focused: root.np-row == 1 && root.np-focus == 4;
             }
             Control {
-                y: 12px;
-                icon: Icons.gear;
-                focused: root.focused-control == 5;
+                y: 10px;
+                icon: Glyphs.heart;
+                filled: root.liked;
+                toggle: !root.can-like;
+                on: false;
+                focused: root.np-row == 1 && root.np-focus == 5;
             }
-        }
-        if root.queue.length > 0: VerticalLayout {
-            x: 1424px;
-            y: 220px;
-            width: 400px;
-            spacing: 18px;
-            alignment: start;
-            Text {
-                text: "Up next";
-                color: Theme.text-3;
-                font-size: 24px;
-                font-weight: 600;
-            }
-            for q in root.queue: VerticalLayout {
-                spacing: 2px;
-                Text {
-                    text: q.title;
-                    color: Theme.text;
-                    font-size: 26px;
-                    overflow: elide;
-                }
-                Text {
-                    text: q.by;
-                    color: Theme.text-3;
-                    font-size: 22px;
-                    overflow: elide;
-                }
+            Control {
+                y: 10px;
+                icon: Glyphs.queue;
+                focused: root.np-row == 1 && root.np-focus == 6;
             }
         }
         if root.warning != "": HorizontalLayout {
-            x: Theme.margin-x;
+            x: 150px;
             y: 960px;
             spacing: 14px;
             Icon {
@@ -701,214 +1322,157 @@ export component EncoreWindow inherits Window {
         }
     }
 
-    if root.place == 5: Rectangle {
-        Rectangle {
-            x: Theme.margin-x;
-            y: 210px;
-            width: 600px;
-            height: 600px;
-            border-radius: Theme.radius-tile;
-            background: root.detail.color;
-            clip: true;
-            if root.detail.has-picture: Image {
-                width: 100%;
-                height: 100%;
-                source: root.detail.picture;
-                image-fit: ImageFit.cover;
-            }
-            if !root.detail.has-picture: Text {
-                text: root.detail.mono;
-                color: white;
-                font-family: Theme.display-font;
-                font-size: 128px;
-                font-weight: 700;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-            }
-        }
-        VerticalLayout {
-            x: 800px;
-            y: 260px;
-            width: 980px;
-            spacing: 18px;
-            alignment: start;
-            Text {
-                text: root.detail.kind;
-                color: Theme.text-3;
-                font-size: 24px;
-                font-weight: 600;
-                letter-spacing: 1px;
-            }
-            Heading {
-                text: root.detail.title;
-                max-height: 220px;
-                overflow: elide;
-            }
-            Text {
-                text: root.detail.subtitle;
-                color: Theme.text-2;
-                font-size: 32px;
-            }
-            HorizontalLayout {
-                padding-top: 40px;
-                spacing: 18px;
-                ListRow {
-                    width: 280px;
-                    label: "Play";
-                    icon: Icons.play;
-                    focused: root.focused-control == 0;
-                }
-                if root.detail.kind == "Track" || root.detail.kind == "Episode": ListRow {
-                    width: 280px;
-                    label: "Add to queue";
-                    icon: Icons.plus;
-                    focused: root.focused-control == 1;
-                }
-            }
-        }
-    }
-
+    // -- 6: up next ---------------------------------------------------------
     if root.place == 6: Rectangle {
-        Heading {
-            x: Theme.margin-x;
-            y: 170px;
-            text: "Up next";
+        Backdrop {
+            width: 100%;
+            height: 100%;
+            has-picture: root.has-backdrop;
+            picture: root.backdrop;
+            tint: root.tint;
         }
-        Body {
-            x: Theme.margin-x;
-            y: 280px;
-            width: 1000px;
-            text: root.full-queue.length > 0
-                ? "Choose anything in the queue to open its details."
-                : "There is nothing queued. Play an album, playlist or show to build one.";
+        Text {
+            x: 96px;
+            y: 90px;
+            text: "Up Next";
+            color: Theme.text;
+            font-size: 56px;
+            font-weight: 700;
         }
+        Text {
+            x: 96px;
+            y: 168px;
+            text: root.from != "" ? root.from : "FROM THE QUEUE";
+            color: Theme.text-2;
+            font-size: 22px;
+            font-weight: 700;
+            letter-spacing: 1.5px;
+        }
+        // What plays now, on the left.
         Rectangle {
-            x: Theme.margin-x;
-            y: 390px;
-            width: 1040px;
-            height: 570px;
-            clip: true;
-            VerticalLayout {
-                y: 0px - max(0, root.focused-control - 5) * 86px;
-                width: parent.width;
-                spacing: 14px;
-                animate y { duration: Theme.row-scroll; easing: Theme.ease; }
-                for row[i] in root.full-queue: ListRow {
-                    label: row.title;
-                    value: row.subtitle;
-                    icon: Icons.music;
-                    focused: root.focused-control == i;
-                }
-            }
-        }
-        if root.mini-has-track: Rectangle {
-            x: 1280px;
-            y: 390px;
+            x: 96px;
+            y: 240px;
             width: 520px;
             height: 520px;
-            border-radius: Theme.radius-tile;
+            border-radius: 16px;
             background: Theme.surface-2;
+            drop-shadow-offset-y: 24px;
+            drop-shadow-blur: 60px;
+            drop-shadow-color: #000000B0;
             clip: true;
-            if root.mini-has-cover: Image {
+            if root.has-cover: Image {
                 width: 100%;
                 height: 100%;
-                source: root.mini-cover;
+                source: root.cover;
                 image-fit: ImageFit.cover;
             }
-            if !root.mini-has-cover: Icon {
-                x: 180px;
-                y: 180px;
-                data: Icons.waveform;
-                size: 160px;
-                color: Theme.text-3;
-            }
         }
-    }
-
-    if root.place == 7: Rectangle {
-        Heading {
-            x: Theme.margin-x;
-            y: 250px;
-            text: "Play from a Spotify link";
+        Text {
+            x: 96px;
+            y: 790px;
+            width: 520px;
+            text: root.track-title;
+            color: Theme.text;
+            font-size: 32px;
+            font-weight: 700;
+            overflow: elide;
         }
-        Body {
-            x: Theme.margin-x;
-            y: 370px;
-            width: 1100px;
-            text: "Paste a Spotify link or URI from your phone. Encore opens the item here and Soloist plays it on this TV.";
-        }
-        ListRow {
-            x: Theme.margin-x;
-            y: 570px;
-            width: 720px;
-            label: "Enter a Spotify link";
-            icon: Icons.link;
-            focused: root.focused-control == 0;
-        }
-        if root.link-error != "": HorizontalLayout {
-            x: Theme.margin-x;
-            y: 680px;
-            spacing: 12px;
-            Icon {
-                data: Icons.alert;
-                color: Theme.warning;
-            }
-            Text {
-                text: root.link-error;
-                color: Theme.warning;
-                font-size: 24px;
-                vertical-alignment: center;
-            }
-        }
-    }
-
-    if root.place == 8: Rectangle {
-        Heading {
-            x: Theme.margin-x;
-            y: 160px;
-            text: "Settings";
-            font-size: 52px;
-        }
-        VerticalLayout {
-            x: Theme.margin-x;
-            y: 260px;
-            width: 960px;
-            spacing: 16px;
-            alignment: start;
-            for r[i] in root.rows: ListRow {
-                label: r.label;
-                value: r.value;
-                description: r.description;
-                icon: r.icon;
-                kind: r.kind;
-                tone: r.tone;
-                focused: root.focused-control == i;
-            }
-        }
-        Body {
-            x: 1200px;
-            y: 270px;
-            width: 620px;
+        Text {
+            x: 96px;
+            y: 836px;
+            width: 520px;
+            text: root.by;
+            color: Theme.text-2;
             font-size: 24px;
-            text: root.about;
+            overflow: elide;
+        }
+        Rectangle {
+            x: 700px;
+            y: 230px;
+            width: 1144px;
+            height: 800px;
+            clip: true;
+            Rectangle {
+                property <length> s: max(0, root.queue-focus - 5) * 80px;
+                animate s { duration: Theme.row-scroll; easing: Theme.ease; }
+                y: 0px - self.s;
+                for t[i] in root.up-next: TrackRow {
+                    x: 0;
+                    y: i * 80px;
+                    width: 1124px;
+                    card: t;
+                    focused: root.queue-focus == i;
+                }
+            }
+        }
+        if root.up-next.length == 0: Text {
+            x: 720px;
+            y: 250px;
+            width: 1000px;
+            text: "Nothing is queued. Play an album or a playlist, or add songs with Add to Up Next.";
+            color: Theme.text-2;
+            font-size: 28px;
+            wrap: word-wrap;
         }
     }
 
-    // What the keys do, bottom right.
-    HorizontalLayout {
-        x: root.width - Theme.margin-x - 640px;
-        y: root.height - Theme.margin-y - 36px;
-        width: 640px;
-        height: 36px;
-        spacing: 32px;
-        alignment: end;
-        if root.place == 4: Hint {
-            icon: Icons.play;
-            label: "Play or pause";
+    // -- 7: sign in to Spotify -------------------------------------------
+    if root.place == 7: Rectangle {
+        Rectangle {
+            x: 96px;
+            y: 140px;
+            width: 96px;
+            height: 96px;
+            border-radius: 48px;
+            background: #1DB954;
+            Icon {
+                x: 18px;
+                y: 18px;
+                data: Glyphs.spotify;
+                size: 60px;
+                color: black;
+            }
         }
-        Hint {
-            key: "Back";
-            label: root.place == 4 ? "Done" : "Leave";
+        Heading {
+            x: 96px;
+            y: 290px;
+            width: 960px;
+            text: "Sign in to Spotify";
+            font-size: 72px;
+        }
+        Body {
+            x: 96px;
+            y: 400px;
+            width: 900px;
+            text: "Scan the code with your phone and approve Encore. Your playlists, albums, artists and podcasts come to the TV.\n\nNo password is typed here.";
+        }
+        Rectangle {
+            x: 1264px;
+            y: 200px;
+            width: 520px;
+            height: 520px;
+            border-radius: Theme.radius-panel;
+            background: white;
+            drop-shadow-offset-y: 24px;
+            drop-shadow-blur: 60px;
+            drop-shadow-color: #00000080;
+            Image {
+                x: 30px;
+                y: 30px;
+                width: 460px;
+                height: 460px;
+                source: root.account-qr;
+                image-rendering: pixelated;
+            }
+        }
+        Text {
+            x: 1264px;
+            y: 750px;
+            width: 520px;
+            text: "Back cancels";
+            color: Theme.text-3;
+            font-size: 22px;
+            horizontal-alignment: center;
         }
     }
 }

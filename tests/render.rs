@@ -1,12 +1,13 @@
-//! Encore, run headless (no shell, no Soloist): made-up states (`*-demo`
-//! steps) and made-up Soloist messages (`soloist:<file>`), drawn and
-//! shot. What it asks of the shell and of Soloist is in its log.
+//! Encore, run headless (no shell, no Soloist, no network): made-up
+//! states (`*-demo` steps), made-up Soloist messages (`soloist:<file>`)
+//! and the keyboard's answers (`type:<text>`), drawn and shot. What it
+//! asks of the shell and of Soloist is in its log.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const FOCUS: [u8; 3] = [0xFF, 0xFF, 0xFF];
-const GROUND: [u8; 3] = [0x0B, 0x0D, 0x10];
+const TEXT: [u8; 3] = [0xF3, 0xF5, 0xF8];
 
 fn dir() -> PathBuf {
     let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join("encore-render");
@@ -29,6 +30,12 @@ fn render(name: &str, script: &str) -> (PathBuf, String) {
     (out, log)
 }
 
+/// What Encore asked Soloist, in order.
+fn asked(log: &str) -> Vec<&str> {
+    const COMMANDS: [&str; 10] = ["Play", "PlayUri(", "Pause", "SkipNext", "SkipPrev", "Seek(", "SetShuffle(", "SetRepeat(", "AddToQueue(", "Activate"];
+    log.lines().filter_map(|l| l.split("encore: ").nth(1)).filter(|c| COMMANDS.iter().any(|k| c.starts_with(k))).collect()
+}
+
 /// What Soloist would send, in a file for a `soloist:` step.
 fn message(name: &str, json: &str) -> String {
     let p = dir().join(format!("{name}.json"));
@@ -46,119 +53,140 @@ fn load(png_path: &Path) -> Vec<u8> {
     buf
 }
 
-fn at(buf: &[u8], x: u32, y: u32) -> [u8; 3] {
+fn pixel(png_path: &Path, x: u32, y: u32) -> [u8; 3] {
+    let buf = load(png_path);
     let i = ((y * 1920 + x) * 3) as usize;
     [buf[i], buf[i + 1], buf[i + 2]]
 }
 
-fn pixel(png_path: &Path, x: u32, y: u32) -> [u8; 3] {
-    at(&load(png_path), x, y)
-}
-
-/// Whether anything but the ground is drawn in the box from `a` to `b`.
-fn ink(png_path: &Path, a: (u32, u32), b: (u32, u32)) -> bool {
-    let buf = load(png_path);
-    (a.1..b.1).any(|y| (a.0..b.0).any(|x| at(&buf, x, y) != GROUND))
+/// The text field the keyboard opened with.
+fn keyboard(log: &str) -> &str {
+    log.lines().find(|l| l.contains(r#""type":"text-input""#)).unwrap_or_else(|| panic!("no keyboard: {log}"))
 }
 
 #[test]
 fn without_a_key_it_shows_the_code_and_offers_the_keyboard() {
     let (p, _) = render("setup", "");
-    assert_eq!(pixel(&p, 1270, 230), [0xFF; 3], "the QR code's white panel");
-    assert_eq!(pixel(&p, 1300, 260), [0; 3], "the code's corner is dark");
-    assert_eq!(pixel(&p, 700, 660), FOCUS, "Type the key has the focus");
-    // OK: the system keyboard, secret (never logged).
+    assert_eq!(pixel(&p, 1280, 216), FOCUS, "the QR code's white panel");
+    assert_eq!(pixel(&p, 1300, 236), [0; 3], "the code's corner is dark");
+    assert_eq!(pixel(&p, 700, 740), FOCUS, "Type the key has the focus");
     let (_, log) = render("setup-type", "ok");
-    let ask = log.lines().find(|l| l.contains(r#""type":"text-input""#)).expect(&log);
+    let ask = keyboard(&log);
     assert!(ask.contains(r#""title":"Soloist key""#) && ask.contains(r#""secret":true"#), "{ask}");
 }
 
 #[test]
-fn a_track_plays_with_its_cover_its_place_and_the_controls() {
+fn a_phone_picking_the_tv_opens_now_playing() {
     let (p, _) = render("playing", "playing-demo");
-    assert_eq!(pixel(&p, 788, 745), FOCUS, "shuffle is focused first");
-    assert_ne!(pixel(&p, 300, 500), GROUND, "the cover is drawn");
+    assert_eq!(pixel(&p, 1193, 750), FOCUS, "play/pause is focused");
+    assert_ne!(pixel(&p, 470, 490), pixel(&p, 1500, 300), "the cover is drawn over the backdrop");
     // 1:23 of 3:35: the bar is filled to there and not beyond.
-    let filled = 776 + (1048.0 * 83.0 / 215.0) as u32;
-    assert_eq!(pixel(&p, filled - 10, 644), [0xF3, 0xF5, 0xF8], "played");
-    assert_ne!(pixel(&p, filled + 10, 644), [0xF3, 0xF5, 0xF8], "to come");
-    assert!(ink(&p, (1424, 270), (1700, 300)), "up next is listed");
+    let filled = 880 + (890.0 * 83.0 / 215.0) as u32;
+    assert_eq!(pixel(&p, filled - 10, 643), TEXT, "played");
+    assert_ne!(pixel(&p, filled + 10, 643), TEXT, "to come");
 }
 
 #[test]
-fn the_controls_ask_soloist() {
-    // Shuffle (on: off), then play/pause (playing: pause), next, repeat.
-    let (_, log) = render("controls", "playing-demo ok right right ok right ok right ok");
-    let asked: Vec<&str> = log.lines().filter_map(|l| l.split("encore: ").nth(1)).collect();
-    assert_eq!(asked, ["SetShuffle(false)", "Pause", "SkipNext", "SetRepeat(Context)"], "{log}");
+fn the_player_s_controls_ask_soloist() {
+    let (_, log) = render("controls", "playing-demo left left ok right ok right ok right ok right ok");
+    assert_eq!(asked(&log), ["SetShuffle(false)", "SkipPrev", "Pause", "SkipNext", "SetRepeat(Context)"], "{log}");
+    // Up: the bar; Right seeks ten seconds on.
+    let (_, log) = render("seek", "playing-demo up right");
+    assert_eq!(asked(&log), ["Seek(93000)"], "{log}");
     // The remote's media keys, from anywhere.
-    let (_, log) = render("media-keys", "playing-demo play-pause fast-forward rewind");
-    let asked: Vec<&str> = log.lines().filter_map(|l| l.split("encore: ").nth(1)).collect();
-    assert_eq!(asked, ["Pause", "SkipNext", "SkipPrev"], "{log}");
+    let (_, log) = render("media-keys", "playing-demo back play-pause fast-forward rewind");
+    assert_eq!(asked(&log), ["Pause", "SkipNext", "SkipPrev"], "{log}");
 }
 
 #[test]
-fn home_opens_recent_music_queue_and_spotify_links() {
+fn home_plays_songs_in_their_album_and_opens_the_rest() {
     let (p, _) = render("home", "playing-demo back");
-    assert_eq!(pixel(&p, 180, 320), FOCUS, "Open link is focused");
-    assert!(ink(&p, (96, 450), (1720, 860)), "recent music is drawn");
-    assert!(ink(&p, (96, 944), (1824, 1048)), "the mini player is drawn");
+    assert_eq!(pixel(&p, 760, 50), FOCUS, "the Home tab is focused");
+    // The first tile: an album, its page, Play.
+    let (_, log) = render("home-album", "playing-demo back down ok ok");
+    assert!(log.contains(r#"Context { context_uri: "spotify:album:citylights", offset_uri: "" }"#), "{log}");
+    assert_eq!(asked(&log), [r#"PlayUri("spotify:album:citylights")"#, "SetShuffle(false)"], "{log}");
+    // On repeat, the third shelf: a song plays at once, in its album.
+    let (_, log) = render("home-song", "playing-demo back down down down ok");
+    assert!(log.contains(r#"Context { context_uri: "spotify:album:citylights", offset_uri: "spotify:track:nightdrive" }"#), "{log}");
+    // Menu on a song: up next.
+    let (_, log) = render("home-queue", "playing-demo back down down down right menu");
+    assert_eq!(asked(&log), [r#"AddToQueue("spotify:track:morninglight")"#], "{log}");
+}
 
-    // Recent card: details, then play its URI through Soloist.
-    let (_, log) = render("recent-play", "playing-demo back right right right right ok ok");
-    assert!(log.contains(r#"encore: PlayUri("spotify:track:demo1")"#), "{log}");
+#[test]
+fn a_page_plays_from_any_song_and_shuffles() {
+    let (_, log) = render("album-song", "album-demo down down ok");
+    assert!(log.contains(r#"offset_uri: "spotify:track:t1citylights""#), "{log}");
+    let (_, log) = render("album-shuffle", "album-demo right ok");
+    assert_eq!(asked(&log), [r#"PlayUri("spotify:album:citylights")"#, "SetShuffle(true)"], "{log}");
+    let (_, log) = render("album-queue", "album-demo down menu");
+    assert_eq!(asked(&log), [r#"AddToQueue("spotify:track:t0citylights")"#], "{log}");
+    // An artist: top songs as a list, then their albums open.
+    let (_, log) = render("artist-play", "artist-demo ok");
+    assert!(log.contains(r#"Uris { uris: ["spotify:track:nightdrive""#), "{log}");
+    let (p, _) = render("artist-album", &format!("artist-demo{} ok", " down".repeat(7)));
+    assert_eq!(pixel(&p, 700, 470), FOCUS, "the album's Play button");
+    // Back closes pages, one at a time.
+    let (p, _) = render("album-back", "playing-demo back down ok back");
+    assert_eq!(pixel(&p, 246, 400), pixel(&render("home-tile", "playing-demo back down").0, 246, 400), "home again, where it was");
+}
 
-    // Queue: the first upcoming item opens as a detail page and plays.
-    let (_, log) = render("queue-play", "playing-demo back right ok ok ok");
-    assert!(log.contains(r#"encore: PlayUri("spotify:track:2")"#), "{log}");
-    let (_, log) = render("queue-add", "playing-demo back right ok ok right ok");
-    assert!(log.contains(r#"encore: AddToQueue("spotify:track:2")"#), "{log}");
+#[test]
+fn search_finds_music_and_opens_links() {
+    let (_, log) = render("search-keyboard", "playing-demo back right ok");
+    assert!(keyboard(&log).contains(r#""title":"Search Spotify or paste a link""#), "{log}");
+    let (_, log) = render("search-song", "playing-demo back right ok type:neon ok");
+    assert!(log.contains(r#"offset_uri: "spotify:track:neonrain""#), "{log}");
+    let (_, log) = render("search-link", "playing-demo back right ok type:https://open.spotify.com/album/4aawyAB9vmqN3uQ7FjRGTy ok");
+    assert!(log.contains(r#"PlayUri("spotify:album:4aawyAB9vmqN3uQ7FjRGTy")"#), "{log}");
+    // A recent search, again.
+    let (_, log) = render("search-again", "home-demo right down down ok ok");
+    assert!(log.contains(r#"offset_uri: "spotify:track:nightdrive""#), "{log}");
+}
 
-    // A link is entered with the system keyboard, as an address.
-    let (_, log) = render("open-link", "playing-demo back ok ok");
-    let ask = log.lines().find(|line| line.contains(r#""type":"text-input""#)).expect(&log);
-    assert!(ask.contains(r#""title":"Spotify link or URI""#), "{ask}");
-    assert!(ask.contains(r#""layout":"address""#), "{ask}");
-    let (_, log) = render("open-link-result", "playing-demo back ok ok link:https://open.spotify.com/album/4aawyAB9vmqN3uQ7FjRGTy ok");
-    assert!(log.contains(r#"encore: PlayUri("spotify:album:4aawyAB9vmqN3uQ7FjRGTy")"#), "{log}");
+#[test]
+fn the_library_opens_liked_songs() {
+    let (_, log) = render("library-liked", "library-demo down ok ok");
+    assert!(log.contains(r#"Uris { uris: ["spotify:track:nightdrive""#), "{log}");
 }
 
 #[test]
 fn soloist_s_messages_change_what_is_drawn() {
-    // Paused by the phone: the big button is play, and OK on it plays.
+    // Paused by the phone: OK on play/pause plays.
     let paused = message("paused", r#"{"type":"playback_changed","status":"paused"}"#);
-    let (_, log) = render("paused", &format!("playing-demo {paused} right right ok"));
-    assert!(log.contains("encore: Play"), "{log}");
-    // Another phone took over: back to waiting.
+    let (_, log) = render("paused", &format!("playing-demo {paused} ok"));
+    assert_eq!(asked(&log), ["Play"], "{log}");
+    // Another phone took over: Now Playing closes.
     let away = message("away", r#"{"type":"device_changed","is_active":false,"device_name":"Living room"}"#);
     let (p, _) = render("away", &format!("playing-demo {away}"));
-    assert_eq!(pixel(&p, 300, 750), FOCUS, "waiting: Settings has the focus");
-    assert_eq!(pixel(&p, 300, 500), GROUND, "no cover");
+    assert_eq!(pixel(&p, 760, 50), FOCUS, "Home's tab");
     // Something it doesn't know is ignored.
     let new = message("new", r#"{"type":"something_new","x":1}"#);
     let (p, _) = render("unknown", &format!("playing-demo {new}"));
-    assert_eq!(pixel(&p, 788, 745), FOCUS);
+    assert_eq!(pixel(&p, 1193, 750), FOCUS);
 }
 
 #[test]
-fn settings_rename_and_forget_after_asking() {
-    let (p, log) = render("settings", "waiting-demo ok");
+fn settings_rename_sign_in_and_forget_after_asking() {
+    let settings = "waiting-demo right right right down";
+    let (p, log) = render("settings", settings);
     assert_eq!(pixel(&p, 500, 300), FOCUS, "the first row");
     assert!(!log.contains("text-input"));
-    let (_, log) = render("rename", "waiting-demo ok ok");
-    let ask = log.lines().find(|l| l.contains(r#""type":"text-input""#)).expect(&log);
-    assert!(ask.contains(r#""initial":"Living room""#), "{ask}");
+    let (_, log) = render("rename", &format!("{settings} ok"));
+    assert!(keyboard(&log).contains(r#""initial":"Living room""#), "{log}");
+    let (_, log) = render("sign-in", &format!("{settings} down ok"));
+    let ask = keyboard(&log);
+    assert!(ask.contains(r#""title":"Spotify Web API client ID""#) && ask.contains(r#""secret":false"#), "{ask}");
     // Forget: the first OK only asks; Up or Back says no.
     for no in ["", "up", "back"] {
-        let (_, log) = render("forget-no", &format!("waiting-demo ok down down ok {no}"));
+        let (_, log) = render("forget-no", &format!("{settings} down down down ok {no}"));
         assert!(!log.contains("forgotten"), "{no}: {log}");
     }
-    let (p, log) = render("forget", "waiting-demo ok down down ok ok");
+    let (p, log) = render("forget", &format!("{settings} down down down ok ok"));
     assert!(log.contains("The account was forgotten"), "{log}");
-    assert_eq!(pixel(&p, 1270, 230), [0xFF; 3], "setting up again");
-    // Back from settings: waiting again; Back there leaves.
-    let (p, _) = render("settings-back", "waiting-demo ok back");
-    assert_eq!(pixel(&p, 300, 750), FOCUS);
+    assert_eq!(pixel(&p, 1280, 216), FOCUS, "setting up again");
+    // Back: the bar; Back on Home leaves.
     let (_, log) = render("leave", "waiting-demo back");
     assert!(log.contains(r#""type":"close""#), "{log}");
 }
@@ -166,16 +194,13 @@ fn settings_rename_and_forget_after_asking() {
 #[test]
 fn trouble_is_said_with_a_way_out() {
     let (p, log) = render("failed", "failed-demo");
-    assert_eq!(pixel(&p, 300, 670), FOCUS, "Try again");
+    assert_eq!(pixel(&p, 400, 660), FOCUS, "Try again");
     assert!(!log.contains("Retry"));
-    // A refused key: set it again, from the phone; Back returns.
     let (p, _) = render("bad-key", "bad-key-demo ok");
-    assert_eq!(pixel(&p, 1270, 230), [0xFF; 3], "the code again");
+    assert_eq!(pixel(&p, 1280, 216), FOCUS, "the code again");
     let (p, _) = render("downloading", "downloading-demo");
-    assert_eq!(pixel(&p, 100, 604), [0xF3, 0xF5, 0xF8], "busy");
-    // An old build: a warning under what plays.
-    let (p, _) = render("expiring", "expiring-demo");
-    assert!(ink(&p, (96, 960), (900, 1000)), "the warning");
-    let (p, _) = render("not-expiring", "playing-demo");
-    assert!(!ink(&p, (96, 960), (900, 1000)), "no warning");
+    assert_eq!(pixel(&p, 100, 604), TEXT, "busy");
+    // Never paired: Home says how, before anything else.
+    let (p, _) = render("pair", "waiting-demo down");
+    assert_eq!(pixel(&p, 90, 240), FOCUS, "the pairing card's focus ring");
 }
