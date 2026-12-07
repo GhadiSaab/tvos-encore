@@ -1,0 +1,17 @@
+[package]
+name = "pulse-bridge"
+description = "Encore's libpulse.so.0: the part of PulseAudio's API Soloist uses, handing its sound to Encore"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.96"
+license = "GPL-3.0-or-later"
+publish = false
+
+[lib]
+# libpulse.so (renamed libpulse.so.0 in the package, its soname); the rlib
+# is for the tests and for Encore, which shares the wire format.
+name = "pulse"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+libc = "0.2"
