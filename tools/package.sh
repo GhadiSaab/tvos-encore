@@ -34,6 +34,14 @@ for bin in "$out/tvos-encore" "$out/libpulse.so"; do
         exit 1
     fi
 done
+# The box's loader is /lib64/ld-linux-x86-64.so.2 (a build on NixOS points
+# at /nix/store: link with a cross toolchain, e.g. TV OS's Buildroot one,
+# through CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER).
+interp=$(readelf -p .interp "$out/tvos-encore" 2>/dev/null | awk '/ld-linux/ { print $NF }')
+if [ "$interp" != "/lib64/ld-linux-x86-64.so.2" ]; then
+    echo "$out/tvos-encore asks for the loader $interp, not /lib64/ld-linux-x86-64.so.2" >&2
+    exit 1
+fi
 # Soloist finds the bridge by its soname.
 objdump -p "$out/libpulse.so" | grep -q 'SONAME *libpulse.so.0' || { echo "the bridge's soname isn't libpulse.so.0" >&2; exit 1; }
 

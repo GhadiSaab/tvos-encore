@@ -106,6 +106,7 @@ fn encore_runs_soloist_talks_to_it_and_plays_its_sound() {
     let (stx, srx) = mpsc::channel();
     let config = Config {
         data: data.clone(),
+        builds: data.join("soloist"),
         lib_dir: lib,
         pulse_socket: socket.clone(),
         device_name: "Test TV".into(),
@@ -161,7 +162,7 @@ fn encore_runs_soloist_talks_to_it_and_plays_its_sound() {
     m.stop();
     until(&srx, "stopped", |s| *s == Status::Stopped);
     assert!(std::net::TcpStream::connect(ws).is_err(), "Soloist is gone");
-    assert!(manager::has_key(&manager::Paths::new(&data)));
+    assert!(manager::has_key(&manager::Paths::new(&data, &data.join("soloist"))));
     drop(server);
     let _ = std::fs::remove_dir_all(&scratch);
 }

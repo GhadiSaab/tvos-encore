@@ -105,7 +105,7 @@ fn main() {
     let encore = Encore {
         app: app.clone(),
         ui: ui.clone_strong(),
-        paths: Paths::new(&data),
+        paths: Paths::new(&data, &builds_dir()),
         device_name,
         manager: None,
         status: Status::NeedKey,
@@ -173,10 +173,10 @@ impl Encore {
         if !self.app.has_feature(tvos_app::audio::FEATURE) {
             log::warn!("encore: this TV OS has no audio streams; Soloist's sound goes nowhere");
         }
-        let exe_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf())).unwrap_or_default();
         let config = Config {
             data: data.to_path_buf(),
-            lib_dir: exe_dir.join("../lib"),
+            builds: builds_dir(),
+            lib_dir: exe_dir().join("../lib"),
             pulse_socket: socket,
             device_name: self.device_name.clone(),
             soloist: std::env::var_os("ENCORE_SOLOIST").map(PathBuf::from),
@@ -641,4 +641,15 @@ fn decode_cover(bytes: &[u8]) -> Result<SharedPixelBuffer<Rgb8Pixel>, String> {
     let img = image::load_from_memory(bytes).map_err(|e| e.to_string())?;
     let img = img.resize_to_fill(600, 600, image::imageops::FilterType::Triangle).to_rgb8();
     Ok(SharedPixelBuffer::clone_from_slice(img.as_raw(), img.width(), img.height()))
+}
+
+/// The folder Encore's program is in (bin/ in the package).
+fn exe_dir() -> PathBuf {
+    std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf())).unwrap_or_default()
+}
+
+/// Where Soloist's builds go: Encore's own folder, next to bin/ and lib/.
+/// TV OS runs programs only from apps' folders, never from their data.
+fn builds_dir() -> PathBuf {
+    exe_dir().join("../soloist")
 }

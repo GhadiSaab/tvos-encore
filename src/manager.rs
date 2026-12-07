@@ -40,6 +40,10 @@ const ARCHIVE_LIMIT: u64 = 128 << 20;
 pub struct Config {
     /// Encore's data directory.
     pub data: PathBuf,
+    /// Where downloaded Soloist builds go: in Encore's own folder
+    /// (/data/apps/<id>), the one place TV OS lets an app run programs
+    /// from (the rest of /data is noexec).
+    pub builds: PathBuf,
     /// Where the package's `libpulse.so.0` is.
     pub lib_dir: PathBuf,
     /// The bridge's socket (`audio::Server`).
@@ -51,7 +55,7 @@ pub struct Config {
     pub url: String,
 }
 
-/// Where things are, in Encore's data.
+/// Where things are: Soloist's builds in `builds`, the rest in Encore's data.
 pub struct Paths {
     pub key: PathBuf,
     pub certs: PathBuf,
@@ -69,8 +73,8 @@ pub struct Paths {
 }
 
 impl Paths {
-    pub fn new(data: &Path) -> Paths {
-        let builds = data.join("soloist");
+    pub fn new(data: &Path, builds: &Path) -> Paths {
+        let builds = builds.to_path_buf();
         Paths {
             key: data.join("api-key"),
             certs: data.join("certs.pem"),
@@ -344,7 +348,7 @@ struct Run {
 
 impl Run {
     fn new(config: Config, rx: Receiver<Ask>, status: Box<dyn Fn(Status) + Send>) -> Run {
-        let paths = Paths::new(&config.data);
+        let paths = Paths::new(&config.data, &config.builds);
         Run {
             config,
             paths,
@@ -667,7 +671,7 @@ mod tests {
     fn keys_are_kept_private() {
         let dir = std::env::temp_dir().join(format!("encore-key-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let p = Paths::new(&dir);
+        let p = Paths::new(&dir, &dir.join("soloist"));
         assert!(!has_key(&p));
         save_key(&p, "  abcdefgh1234 \n").unwrap();
         assert!(has_key(&p));
