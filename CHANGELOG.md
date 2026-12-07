@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## [0.2.0] - 2026-12-07
 
 - Home with recently played music and a persistent mini-player.
 - Browse the full queue, open item details, play a Spotify URI and add
@@ -32,4 +32,5 @@
 - Settings: the name phones show, a new key, forgetting the account.
 
 [0.1.1]: https://github.com/GhadiSaab/tvos-encore/releases/tag/v0.1.1
+[0.2.0]: https://github.com/GhadiSaab/tvos-encore/releases/tag/v0.2.0
 [0.1.0]: https://github.com/GhadiSaab/tvos-encore/releases/tag/v0.1.0
