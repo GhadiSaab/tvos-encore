@@ -380,8 +380,17 @@ impl Api {
 
     /// Put something in the library (Liked Songs, a saved album, a
     /// followed artist) or take it out.
+    /// Spotify's reference puts the URIs in the address and its migration
+    /// guide in a JSON body: the address first, the body if that's refused.
     pub fn set_saved(&self, uri: &str, saved: bool) -> Result<(), String> {
-        self.send(if saved { "PUT" } else { "DELETE" }, &format!("{BASE}/me/library?uris={}", uris_query(&[uri])), None)
+        let method = if saved { "PUT" } else { "DELETE" };
+        self.send(method, &format!("{BASE}/me/library?uris={}", uris_query(&[uri])), None).or_else(|err| {
+            if err.ends_with("400") {
+                self.send(method, &format!("{BASE}/me/library"), Some(json!({ "uris": [uri] })))
+            } else {
+                Err(err)
+            }
+        })
     }
 
     /// An artist's popular songs: Spotify's search for their songs, which

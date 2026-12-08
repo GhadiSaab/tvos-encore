@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.3] - 2026-12-08
+
+- Like, save and follow send the URIs in the address, as Spotify's
+  reference says, and in a JSON body if Spotify refuses that, as its
+  migration guide shows.
+- Checked from TV OS's App Store in QEMU: found, installed, set up with a
+  key from the phone page, Soloist downloaded and talking.
+
 ## [0.3.2] - 2026-12-08
 
 - Setting up without an address for a phone, the screen's other half
@@ -82,3 +90,4 @@ A TV music app for Spotify, made for the remote.
 [0.1.0]: https://github.com/GhadiSaab/tvos-encore/releases/tag/v0.1.0
 [0.3.1]: https://github.com/GhadiSaab/tvos-encore/releases/tag/v0.3.1
 [0.3.2]: https://github.com/GhadiSaab/tvos-encore/releases/tag/v0.3.2
+[0.3.3]: https://github.com/GhadiSaab/tvos-encore/releases/tag/v0.3.3
