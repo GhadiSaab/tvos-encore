@@ -7,10 +7,76 @@ use serde::{Deserialize, Serialize};
 pub const RECENT_KEY: &str = "recent-music";
 const RECENT_LIMIT: usize = 12;
 
+/// What a piece of music is, as Spotify names it (`spotify:<kind>:<id>`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    Track,
+    Episode,
+    Album,
+    Playlist,
+    /// Liked Songs.
+    Collection,
+    Artist,
+    Show,
+    /// Anything else Soloist names (and what older versions stored).
+    #[default]
+    #[serde(other)]
+    Other,
+}
+
+impl Kind {
+    /// Spotify's word: a URI's middle part, an entity's `entity_type`.
+    pub fn parse(word: &str) -> Kind {
+        match word {
+            "track" => Kind::Track,
+            "episode" => Kind::Episode,
+            "album" => Kind::Album,
+            "playlist" => Kind::Playlist,
+            "collection" => Kind::Collection,
+            "artist" => Kind::Artist,
+            "show" => Kind::Show,
+            _ => Kind::Other,
+        }
+    }
+
+    /// Spotify's word for it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Kind::Track => "track",
+            Kind::Episode => "episode",
+            Kind::Album => "album",
+            Kind::Playlist => "playlist",
+            Kind::Collection => "collection",
+            Kind::Artist => "artist",
+            Kind::Show => "show",
+            Kind::Other => "other",
+        }
+    }
+
+    /// The word for it on screen.
+    pub fn label(self) -> &'static str {
+        match self {
+            Kind::Album => "Album",
+            Kind::Playlist | Kind::Collection => "Playlist",
+            Kind::Artist => "Artist",
+            Kind::Show => "Podcast",
+            Kind::Episode => "Episode",
+            Kind::Track | Kind::Other => "Song",
+        }
+    }
+
+    /// Plays at once when picked (a song, an episode), rather than opening
+    /// a page of its own.
+    pub fn plays(self) -> bool {
+        matches!(self, Kind::Track | Kind::Episode)
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Item {
     pub uri: String,
-    pub kind: String,
+    pub kind: Kind,
     pub title: String,
     pub subtitle: String,
     pub image_url: String,
@@ -34,7 +100,7 @@ impl Item {
         }
         Some(Self {
             uri: entity.uri.clone(),
-            kind: entity.entity_type.clone(),
+            kind: Kind::parse(&entity.entity_type),
             title: entity.name().to_string(),
             subtitle: entity.by(),
             image_url: entity.cover("large").unwrap_or_default().to_string(),
@@ -45,27 +111,9 @@ impl Item {
         })
     }
 
-    pub fn kind_label(&self) -> &'static str {
-        match self.kind.as_str() {
-            "album" => "Album",
-            "playlist" => "Playlist",
-            "artist" => "Artist",
-            "show" => "Show",
-            "episode" => "Episode",
-            "collection" => "Playlist",
-            _ => "Song",
-        }
-    }
-
-    /// Whether it opens as a page of its own (an album, an artist…) rather
-    /// than playing straight away.
-    pub fn is_container(&self) -> bool {
-        matches!(self.kind.as_str(), "album" | "playlist" | "artist" | "show" | "collection")
-    }
-
     /// Whether Soloist can queue it: tracks only.
     pub fn queueable(&self) -> bool {
-        self.kind == "track" && !self.uri.is_empty()
+        self.kind == Kind::Track && !self.uri.is_empty()
     }
 
     /// The Spotify ID, the URI's last part.
@@ -83,13 +131,13 @@ impl Item {
     }
 
     pub fn from_uri(uri: String) -> Self {
-        let kind = uri.strip_prefix("spotify:").and_then(|rest| rest.split_once(':').map(|(kind, _)| kind)).unwrap_or("track").to_string();
-        let label = match kind.as_str() {
-            "album" => "Spotify album",
-            "playlist" => "Spotify playlist",
-            "artist" => "Spotify artist",
-            "show" => "Spotify show",
-            "episode" => "Spotify episode",
+        let kind = uri.strip_prefix("spotify:").and_then(|rest| rest.split_once(':').map(|(kind, _)| Kind::parse(kind))).unwrap_or(Kind::Track);
+        let label = match kind {
+            Kind::Album => "Spotify album",
+            Kind::Playlist => "Spotify playlist",
+            Kind::Artist => "Spotify artist",
+            Kind::Show => "Spotify show",
+            Kind::Episode => "Spotify episode",
             _ => "Spotify track",
         };
         Self { uri, kind, title: label.into(), subtitle: "Ready to play on this TV".into(), ..Default::default() }
@@ -158,6 +206,15 @@ mod tests {
         assert_eq!(spotify_uri("https://open.spotify.com/intl-fr/album/4aawyAB9vmqN3uQ7FjRGTy").unwrap(), "spotify:album:4aawyAB9vmqN3uQ7FjRGTy");
         assert!(spotify_uri("https://example.com/track/123456789012").is_err());
         assert!(spotify_uri("spotify:local:abc").is_err());
+    }
+
+    #[test]
+    fn kinds_keep_the_words_stored_before() {
+        let item: Item = serde_json::from_str(r#"{"uri":"spotify:album:a","kind":"album","title":"A","subtitle":"","image_url":""}"#).unwrap();
+        assert_eq!(item.kind, Kind::Album);
+        let odd: Item = serde_json::from_str(r#"{"uri":"","kind":"","title":"","subtitle":"","image_url":""}"#).unwrap();
+        assert_eq!(odd.kind, Kind::Other);
+        assert!(serde_json::to_string(&item).unwrap().contains(r#""kind":"album""#));
     }
 
     #[test]

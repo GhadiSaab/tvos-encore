@@ -1,0 +1,252 @@
+//! Soloist and what plays: starting it, its WebSocket's news, the sound
+//! into TV OS's stream, and starting music from the screens.
+
+use crate::nav::Page;
+use crate::{exe_dir, post, Encore};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use tvos_app::Tone;
+use tvos_encore::audio::{self, SinkCall};
+use tvos_encore::catalog::{self, Item};
+use tvos_encore::manager::{self, Ask, Config, Manager, Status};
+use tvos_encore::soloist::{Command, Playback};
+use tvos_encore::spotify::Play;
+use tvos_encore::ws::{self, News};
+
+/// Where the name phones show is kept.
+pub const NAME_KEY: &str = "device-name";
+
+pub struct Player {
+    pub manager: Option<Manager>,
+    pub status: Status,
+    pub client: Option<ws::Client>,
+    pub playback: Playback,
+    pub audio: Option<audio::Server>,
+    /// The name phones show.
+    pub device_name: String,
+    /// The expiry warning was shown this run.
+    warned: bool,
+}
+
+impl Player {
+    pub fn new(device_name: String) -> Player {
+        Player { manager: None, status: Status::NeedKey, client: None, playback: Playback::default(), audio: None, device_name, warned: false }
+    }
+
+    pub fn ask(&self, a: Ask) {
+        if let Some(m) = &self.manager {
+            m.ask(a);
+        }
+    }
+
+    pub fn send(&self, c: Command) {
+        log::info!("encore: {c:?}");
+        if let Some(cl) = &self.client {
+            cl.send(c);
+        }
+    }
+
+    pub fn need_key(&self) -> bool {
+        self.status == Status::NeedKey
+    }
+
+    pub fn running(&self) -> bool {
+        matches!(self.status, Status::Running { .. })
+    }
+
+    pub fn playing_uri(&self) -> String {
+        self.playback.item.as_ref().map(|i| i.uri.clone()).unwrap_or_default()
+    }
+
+    pub fn play_pause(&self) {
+        self.send(if self.playback.playing() { Command::Pause } else { Command::Play });
+    }
+}
+
+/// The name phones show: the box's, or "TV".
+pub fn default_name() -> String {
+    std::fs::read_to_string("/proc/sys/kernel/hostname")
+        .ok()
+        .map(|h| h.trim().to_string())
+        .filter(|h| !h.is_empty() && h != "localhost" && h != "(none)")
+        .unwrap_or_else(|| "TV".into())
+}
+
+pub fn expiry_text(days: i64) -> String {
+    if days <= 0 {
+        "Spotify's player is out of date and can't update: connect the TV to the internet.".into()
+    } else {
+        format!("Spotify's player stops working in {days} days unless it updates: keep the TV online.")
+    }
+}
+
+/// Where Soloist's builds go: Encore's own folder, next to bin/ and lib/.
+/// TV OS runs programs only from apps' folders, never from their data.
+fn builds_dir() -> PathBuf {
+    exe_dir().join("../soloist")
+}
+
+impl Encore {
+    pub fn start_soloist(&mut self, data: &Path) {
+        // The bridge's socket: short, for a Unix socket's path.
+        let socket = data.join("run/pulse.sock");
+        let post_sink: audio::Post = Arc::new(|call| post(move |e| e.sink(call)));
+        match audio::Server::bind(&socket, audio::Posting(post_sink)) {
+            Ok(s) => self.player.audio = Some(s),
+            Err(err) => log::error!("encore: the sound socket: {err}"),
+        }
+        if !self.app.has_feature(tvos_app::audio::FEATURE) {
+            log::warn!("encore: this TV OS has no audio streams; Soloist's sound goes nowhere");
+        }
+        let config = Config {
+            data: data.to_path_buf(),
+            builds: builds_dir(),
+            lib_dir: exe_dir().join("../lib"),
+            pulse_socket: socket,
+            device_name: self.player.device_name.clone(),
+            soloist: std::env::var_os("ENCORE_SOLOIST").map(PathBuf::from),
+            url: manager::release_url().into(),
+        };
+        self.player.manager = Some(Manager::spawn(config, |s| post(move |e| e.status(s))));
+    }
+
+    pub fn shutdown(&mut self) {
+        self.player.client = None;
+        self.account.pairing = None;
+        if let Some(mut m) = self.player.manager.take() {
+            m.stop();
+        }
+        self.player.audio = None;
+    }
+
+    /// The bridge's stream, for the system's.
+    fn sink(&mut self, call: SinkCall) {
+        match call {
+            SinkCall::Start { rate, channels } => self.app.audio_start(rate, channels),
+            SinkCall::Pause => self.app.audio_pause(),
+            SinkCall::Resume => self.app.audio_resume(),
+            SinkCall::Stop => self.app.audio_stop(),
+        }
+    }
+
+    /// What the manager says about Soloist.
+    pub fn status(&mut self, s: Status) {
+        if let (Status::Running { ws, .. }, false) = (&s, tvos_app::headless()) {
+            let addr = *ws;
+            self.player.playback = Playback::default();
+            self.player.client = Some(ws::Client::spawn(addr, |n| post(move |e| e.news(n))));
+        } else {
+            self.player.client = None;
+        }
+        if let Status::Running { days_left: Some(d), .. } = &s {
+            if *d <= manager::WARN_DAYS && !self.player.warned {
+                self.player.warned = true;
+                self.app.notify(expiry_text(*d), Tone::Warning);
+            }
+        }
+        self.player.status = s;
+        self.soloist_changed();
+        if self.player.running() && !self.music.catalog.loaded {
+            self.load_catalog();
+        }
+    }
+
+    /// What Soloist's WebSocket says.
+    pub fn news(&mut self, n: News) {
+        match n {
+            News::Connected => {
+                self.player.send(Command::GetAuthState);
+                self.player.send(Command::GetState);
+                self.player.send(Command::GetQueue(50));
+            }
+            News::Event(ev) => {
+                use tvos_encore::soloist::Event as E;
+                let had_track = self.player.playback.has_track();
+                let old_uri = self.player.playing_uri();
+                let new_queue = matches!(ev, E::TrackChanged { .. } | E::ContextChanged { .. });
+                if !self.player.playback.apply(ev) {
+                    return;
+                }
+                let uri = self.player.playing_uri();
+                if uri != old_uri {
+                    self.remember_playing();
+                    self.check_saved(&uri);
+                }
+                if new_queue {
+                    self.player.send(Command::GetQueue(50));
+                }
+                // A phone picked the TV: show what plays, unless the
+                // viewer is somewhere in the app.
+                if !had_track && self.player.playback.has_track() && self.nav.pages.is_empty() && self.nav.on_bar && !self.account.setup {
+                    self.open(Page::now_playing());
+                }
+                if !self.player.playback.has_track() {
+                    self.nav.pages.retain(|p| !matches!(p, Page::NowPlaying { .. } | Page::Queue { .. }));
+                }
+            }
+            News::Disconnected(why) => log::warn!("encore: Soloist's WebSocket: {why}"),
+        }
+    }
+
+    fn remember_playing(&mut self) {
+        let Some(item) = self.player.playback.item.as_ref().and_then(Item::from_entity) else {
+            return;
+        };
+        self.music.recent.remember(item);
+        if let Err(err) = self.app.local_storage().set_json(catalog::RECENT_KEY, &self.music.recent) {
+            log::warn!("encore: recent music couldn't be saved: {err}");
+        }
+    }
+
+    /// The name phones show, from the keyboard.
+    pub fn rename(&mut self, text: &str) {
+        let name = text.trim().to_string();
+        let name = if name.is_empty() { default_name() } else { name };
+        if name != self.player.device_name {
+            let _ = self.app.local_storage().set(NAME_KEY, name.as_bytes());
+            self.player.device_name = name.clone();
+            self.player.ask(Ask::Rename(name));
+        }
+    }
+
+    /// Start music on the TV: through the Web API, in its context, when
+    /// the TV is one of the signed-in account's devices; Soloist alone
+    /// otherwise (`fallback`, a URI Soloist plays).
+    pub fn play(&mut self, play: Play, fallback: String, shuffle: bool) {
+        if !self.player.playback.logged_in && !tvos_app::headless() {
+            self.app.flash(format!("Pick “{}” once in Spotify on your phone first", self.player.device_name), Tone::Warning);
+            return;
+        }
+        log::info!("encore: {play:?}");
+        let soloist = move |e: &mut Encore| {
+            if !e.player.playback.active {
+                e.player.send(Command::Activate);
+            }
+            e.player.send(Command::PlayUri(fallback));
+            e.player.send(Command::SetShuffle(shuffle));
+        };
+        if !self.account.signed_in() || tvos_app::headless() {
+            soloist(self);
+        } else {
+            let name = self.player.device_name.clone();
+            self.web(
+                move |api| api.play_on(&name, &play),
+                move |e, r| match r {
+                    Ok(()) => e.player.send(Command::SetShuffle(shuffle)),
+                    Err(err) => {
+                        log::info!("encore: playing through Soloist alone: {err}");
+                        soloist(e);
+                    }
+                },
+            );
+        }
+        self.open(Page::now_playing());
+    }
+
+    pub fn add_to_queue(&mut self, item: &Item) {
+        if item.queueable() {
+            self.player.send(Command::AddToQueue(item.uri.clone()));
+            self.app.flash(format!("“{}” is up next", item.title), Tone::Success);
+        }
+    }
+}

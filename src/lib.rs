@@ -4,6 +4,8 @@
 
 pub mod audio;
 pub mod catalog;
+pub mod error;
+pub mod http;
 pub mod manager;
 pub mod oauth;
 pub mod pair;

@@ -46,7 +46,7 @@ pub struct Picture {
 type Key = (String, Size);
 
 /// At most this many fetches at once.
-const RUNNING: usize = 4;
+pub const RUNNING: usize = 4;
 /// Pictures kept: about 50 MB of tiles at worst.
 const KEEP: usize = 150;
 
@@ -128,7 +128,7 @@ impl Images {
 
 /// Fetch and decode, on a worker thread.
 pub fn fetch(url: &str, size: Size) -> Result<Decoded, String> {
-    let bytes = tvos_http::Client::default().get(url, &Vec::new(), 8 << 20).map_err(|e| e.to_string())?;
+    let bytes = tvos_encore::http::get(url, None, 8 << 20).map_err(|e| e.to_string())?;
     let img = image::load_from_memory(&bytes).map_err(|e| e.to_string())?.to_rgb8();
     Ok(decode(img, size))
 }

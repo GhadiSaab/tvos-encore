@@ -7,8 +7,9 @@
 //! Every shelf loads on its own: one endpoint failing (Spotify retires
 //! some for new apps) leaves the others on screen.
 
-use crate::catalog::Item;
-use crate::oauth::Session;
+use crate::catalog::{Item, Kind};
+use crate::error::{Error, Result};
+use crate::http::{self, Body};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use url::Url;
@@ -72,7 +73,7 @@ impl Catalog {
 
 /// The saved songs, as a playlist.
 pub fn liked_songs() -> Item {
-    Item { kind: "collection".into(), title: "Liked Songs".into(), subtitle: "Playlist · You".into(), ..Default::default() }
+    Item { kind: Kind::Collection, title: "Liked Songs".into(), subtitle: "Playlist · You".into(), ..Default::default() }
 }
 
 /// An album's, a playlist's, an artist's or a show's page.
@@ -96,9 +97,9 @@ pub struct Detail {
     pub context_uri: String,
 }
 
+/// The Web API, as one signed-in account (its access token).
 pub struct Api {
-    http: tvos_http::Client,
-    session: Session,
+    token: String,
 }
 
 /// URIs for a query: `spotify:track:x,spotify:album:y`, escaped.
@@ -110,21 +111,17 @@ fn uris_query(uris: &[&str]) -> String {
 /// enough to load in a moment.
 const MAX_LIST: usize = 500;
 
-fn joined<T>(r: std::thread::Result<Result<T, String>>) -> Result<T, String> {
-    r.unwrap_or_else(|_| Err("a request panicked".into()))
+fn joined<T>(r: std::thread::Result<Result<T>>) -> Result<T> {
+    r.unwrap_or_else(|_| Err(Error::Decode("a request panicked".into())))
 }
 
 impl Api {
-    pub fn new(session: Session) -> Self {
-        Self { http: tvos_http::Client::default(), session }
-    }
-
-    pub fn session(&self) -> &Session {
-        &self.session
+    pub fn new(access_token: impl Into<String>) -> Self {
+        Self { token: access_token.into() }
     }
 
     /// Search, grouped by kind.
-    pub fn search(&self, query: &str) -> Result<Vec<Shelf>, String> {
+    pub fn search(&self, query: &str) -> Result<Vec<Shelf>> {
         let mut url = Url::parse(&format!("{BASE}/search")).expect("Spotify search URL");
         url.query_pairs_mut().append_pair("q", query).append_pair("type", "track,album,artist,playlist,show,episode").append_pair("limit", "10");
         let r: SearchResponse = self.get(url.as_str())?;
@@ -140,7 +137,7 @@ impl Api {
     }
 
     /// The viewer's music, each part at once; a part that fails is empty.
-    pub fn catalog(&self) -> Result<Catalog, String> {
+    pub fn catalog(&self) -> Result<Catalog> {
         let mut c = Catalog { loaded: true, ..Default::default() };
         let mut errors = Vec::new();
         std::thread::scope(|s| {
@@ -151,7 +148,7 @@ impl Api {
             let albums = s.spawn(|| self.page::<SavedAlbum>(&format!("{BASE}/me/albums?limit=50")));
             let artists = s.spawn(|| self.get::<FollowedArtists>(&format!("{BASE}/me/following?type=artist&limit=50")));
             let shows = s.spawn(|| self.page::<SavedShow>(&format!("{BASE}/me/shows?limit=50")));
-            let mut take = |name: &str, r: Result<Vec<Item>, String>| match r {
+            let mut take = |name: &str, r: Result<Vec<Item>>| match r {
                 Ok(items) => items,
                 Err(err) => {
                     log::warn!("encore: Spotify {name}: {err}");
@@ -174,13 +171,13 @@ impl Api {
         Ok(c)
     }
 
-    fn recent(&self) -> Result<Vec<Item>, String> {
+    fn recent(&self) -> Result<Vec<Item>> {
         let recent: RecentResponse = self.get(&format!("{BASE}/me/player/recently-played?limit=50"))?;
         let mut seen = std::collections::HashSet::new();
         Ok(recent.items.into_iter().map(|p| p.track.into_item()).filter(|i| seen.insert(i.uri.clone())).collect())
     }
 
-    fn page<T: for<'de> Deserialize<'de>>(&self, url: &str) -> Result<Vec<T>, String> {
+    fn page<T: for<'de> Deserialize<'de>>(&self, url: &str) -> Result<Vec<T>> {
         self.get::<ApiPage<T>>(url).map(|p| p.items)
     }
 
@@ -221,11 +218,11 @@ impl Api {
     }
 
     /// An item's page. Every part but the first is optional.
-    pub fn detail(&self, item: &Item) -> Result<Detail, String> {
+    pub fn detail(&self, item: &Item) -> Result<Detail> {
         let id = item.id().to_string();
         let mut d = Detail { header: item.clone(), image_url: item.image_url.clone(), ..Default::default() };
-        match item.kind.as_str() {
-            "album" => {
+        match item.kind {
+            Kind::Album => {
                 let a: FullAlbum = self.get(&format!("{BASE}/albums/{id}"))?;
                 let year = a.release_date.get(..4).unwrap_or_default().to_string();
                 let kind = match a.album_type.as_str() {
@@ -235,7 +232,7 @@ impl Api {
                 };
                 d.header = Item {
                     uri: a.uri.clone(),
-                    kind: "album".into(),
+                    kind: Kind::Album,
                     title: a.name.clone(),
                     subtitle: join_names(a.artists.iter().map(|x| x.name.as_str())),
                     image_url: tile_image(&a.images),
@@ -250,7 +247,7 @@ impl Api {
                 d.tracks = tracks;
                 d.context_uri = uri;
             }
-            "playlist" => {
+            Kind::Playlist => {
                 let p: FullPlaylist = self.get(&format!("{BASE}/playlists/{id}?additional_types=track,episode"))?;
                 // Spotify lists the songs of the viewer's own playlists only
                 // (`items`; `tracks` before 2026).
@@ -266,7 +263,7 @@ impl Api {
                 d.description = strip_tags(&p.description);
                 d.header = Item {
                     uri: p.uri.clone(),
-                    kind: "playlist".into(),
+                    kind: Kind::Playlist,
                     title: p.name,
                     subtitle: if owner.is_empty() { "Playlist".into() } else { format!("By {owner}") },
                     image_url: tile_image(&p.images),
@@ -275,7 +272,7 @@ impl Api {
                 d.image_url = large_image(&p.images);
                 d.context_uri = p.uri;
             }
-            "artist" => {
+            Kind::Artist => {
                 let (a, top, albums) = std::thread::scope(|s| {
                     let albums = s.spawn(|| self.page::<Option<RawAlbum>>(&format!("{BASE}/artists/{id}/albums?include_groups=album,single&limit=30")));
                     let a = self.get::<FullArtist>(&format!("{BASE}/artists/{id}"));
@@ -297,14 +294,14 @@ impl Api {
                 d.header = Item {
                     artist_uri: a.uri.clone(),
                     uri: a.uri,
-                    kind: "artist".into(),
+                    kind: Kind::Artist,
                     title: a.name,
                     subtitle: "Artist".into(),
                     image_url: tile_image(&a.images),
                     ..Default::default()
                 };
             }
-            "show" => {
+            Kind::Show => {
                 let s: FullShow = self.get(&format!("{BASE}/shows/{id}"))?;
                 let cover = tile_image(&s.images);
                 d.tracks = s
@@ -325,10 +322,10 @@ impl Api {
                 d.meta = join_dot(&["Podcast", &format!("{} episodes", s.total_episodes)]);
                 d.description = strip_tags(&s.description);
                 d.image_url = large_image(&s.images);
-                d.header = Item { uri: s.uri.clone(), kind: "show".into(), title: s.name, subtitle: "Podcast".into(), image_url: cover, ..Default::default() };
+                d.header = Item { uri: s.uri.clone(), kind: Kind::Show, title: s.name, subtitle: "Podcast".into(), image_url: cover, ..Default::default() };
                 d.context_uri = s.uri;
             }
-            "collection" => {
+            Kind::Collection => {
                 let page: ApiPage<SavedTrack> = self.get(&format!("{BASE}/me/tracks?limit=50"))?;
                 let mut saved = page.items;
                 self.rest(&mut saved, page.total, 50, |at| format!("{BASE}/me/tracks?limit=50&offset={at}"));
@@ -336,7 +333,7 @@ impl Api {
                 d.meta = join_dot(&["Playlist", &songs_and_minutes(page.total.unwrap_or(d.tracks.len() as u64), 0)]);
                 d.header = liked_songs();
             }
-            "track" => {
+            Kind::Track => {
                 let t: RawTrack = self.get(&format!("{BASE}/tracks/{id}"))?;
                 let album = t.album.as_ref().map(|a| (a.uri.clone(), a.name.clone(), large_image(&a.images), a.release_date.clone()));
                 let item = t.into_item();
@@ -353,7 +350,7 @@ impl Api {
                 }
                 d.header = item;
             }
-            "episode" => {
+            Kind::Episode => {
                 let e: RawEpisode = self.get(&format!("{BASE}/episodes/{id}"))?;
                 d.description = strip_tags(&e.description);
                 d.image_url = large_image(&e.images);
@@ -371,7 +368,7 @@ impl Api {
 
     /// Whether each of `uris` (songs, albums, playlists, podcasts,
     /// artists; at most 40) is in the viewer's library.
-    pub fn saved(&self, uris: &[&str]) -> Result<Vec<bool>, String> {
+    pub fn saved(&self, uris: &[&str]) -> Result<Vec<bool>> {
         if uris.is_empty() {
             return Ok(Vec::new());
         }
@@ -382,20 +379,17 @@ impl Api {
     /// followed artist) or take it out.
     /// Spotify's reference puts the URIs in the address and its migration
     /// guide in a JSON body: the address first, the body if that's refused.
-    pub fn set_saved(&self, uri: &str, saved: bool) -> Result<(), String> {
+    pub fn set_saved(&self, uri: &str, saved: bool) -> Result<()> {
         let method = if saved { "PUT" } else { "DELETE" };
-        self.send(method, &format!("{BASE}/me/library?uris={}", uris_query(&[uri])), None).or_else(|err| {
-            if err.ends_with("400") {
-                self.send(method, &format!("{BASE}/me/library"), Some(json!({ "uris": [uri] })))
-            } else {
-                Err(err)
-            }
+        self.send(method, &format!("{BASE}/me/library?uris={}", uris_query(&[uri])), None).or_else(|err| match err {
+            Error::Http(http::Error::Status(400)) => self.send(method, &format!("{BASE}/me/library"), Some(json!({ "uris": [uri] }))),
+            err => Err(err),
         })
     }
 
     /// An artist's popular songs: Spotify's search for their songs, which
     /// it orders by popularity, keeping theirs.
-    fn popular(&self, name: &str, uri: &str) -> Result<Vec<Item>, String> {
+    fn popular(&self, name: &str, uri: &str) -> Result<Vec<Item>> {
         let mut url = Url::parse(&format!("{BASE}/search")).expect("Spotify search URL");
         url.query_pairs_mut().append_pair("q", &format!("artist:\"{name}\"")).append_pair("type", "track").append_pair("limit", "10");
         let r: SearchResponse = self.get(url.as_str())?;
@@ -406,13 +400,9 @@ impl Api {
     /// viewer's devices) in its context, from `offset`. Err when the TV
     /// isn't one of this account's devices: then the caller plays the
     /// URI alone through Soloist.
-    pub fn play_on(&self, device_name: &str, play: &Play) -> Result<(), String> {
+    pub fn play_on(&self, device_name: &str, play: &Play) -> Result<()> {
         let devices: Devices = self.get(&format!("{BASE}/me/player/devices"))?;
-        let device = devices
-            .devices
-            .iter()
-            .find(|d| d.name.eq_ignore_ascii_case(device_name))
-            .ok_or_else(|| format!("“{device_name}” isn't among this account's devices"))?;
+        let device = devices.devices.iter().find(|d| d.name.eq_ignore_ascii_case(device_name)).ok_or_else(|| Error::NotADevice(device_name.to_string()))?;
         let body = match play {
             Play::Context { context_uri, offset_uri } if offset_uri.is_empty() => json!({"context_uri": context_uri}),
             Play::Context { context_uri, offset_uri } => json!({"context_uri": context_uri, "offset": {"uri": offset_uri}}),
@@ -421,32 +411,19 @@ impl Api {
         self.send("PUT", &format!("{BASE}/me/player/play?device_id={}", device.id), Some(body))
     }
 
-    fn get<T: for<'de> Deserialize<'de>>(&self, url: &str) -> Result<T, String> {
-        let bytes = self.http.get(url, &vec![("Authorization".into(), format!("Bearer {}", self.session.access_token))], LIMIT).map_err(|err| match err {
-            tvos_http::Error::Status(403) => NOT_LISTED.to_string(),
-            err => err.to_string(),
-        })?;
-        serde_json::from_slice(&bytes).map_err(|err| format!("Spotify catalog: {err}"))
+    fn get<T: for<'de> Deserialize<'de>>(&self, url: &str) -> Result<T> {
+        let bytes = http::get(url, Some(&self.token), LIMIT)?;
+        Ok(serde_json::from_slice(&bytes)?)
     }
 
-    fn send(&self, method: &str, url: &str, body: Option<Value>) -> Result<(), String> {
-        let request =
-            ureq::request(method, url).timeout(std::time::Duration::from_secs(10)).set("Authorization", &format!("Bearer {}", self.session.access_token));
-        let result = match body {
-            Some(b) => request.set("Content-Type", "application/json").send_string(&b.to_string()),
-            None => request.set("Content-Length", "0").call(),
-        };
-        match result {
-            Ok(_) => Ok(()),
-            Err(ureq::Error::Status(code, _)) => Err(format!("Spotify answered {code}")),
-            Err(err) => Err(err.kind().to_string()),
-        }
+    fn send(&self, method: &str, url: &str, body: Option<Value>) -> Result<()> {
+        let json = body.map(|b| b.to_string());
+        let body = json.as_deref().map_or(Body::None, Body::Json);
+        // A write refused with 403 isn't about the account's list: say
+        // what Spotify said.
+        http::request(method, url, Some(&self.token), body, LIMIT).map(drop).map_err(Error::Http)
     }
 }
-
-/// Spotify refused to read this account's music (403): in Development Mode,
-/// the account isn't under the app's User Management.
-pub const NOT_LISTED: &str = "Spotify answered 403: the account isn't under the app's User Management";
 
 /// What to start playing, and where in it.
 #[derive(Debug, Clone, PartialEq)]
@@ -553,7 +530,7 @@ impl<T> Default for ApiPage<T> {
 }
 
 impl<'de, T: Deserialize<'de>> Deserialize<'de> for ApiPage<T> {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
     where
         D: serde::Deserializer<'de>,
     {
@@ -614,7 +591,7 @@ impl RawTrack {
     fn into_item(self) -> Item {
         Item {
             uri: self.uri,
-            kind: "track".into(),
+            kind: Kind::Track,
             title: self.name,
             subtitle: join_names(self.artists.iter().map(|artist| artist.name.as_str())),
             image_url: self.album.as_ref().map(|album| tile_image(&album.images)).unwrap_or_default(),
@@ -650,7 +627,7 @@ impl RawAlbum {
         Item {
             artist_uri: self.artists.first().map(|a| a.uri.clone()).unwrap_or_default(),
             uri: self.uri,
-            kind: "album".into(),
+            kind: Kind::Album,
             title: self.name,
             subtitle: if by.is_empty() { join_dot(&[kind, &year]) } else { by },
             image_url: tile_image(&self.images),
@@ -694,7 +671,7 @@ impl RawArtist {
         Item {
             artist_uri: self.uri.clone(),
             uri: self.uri,
-            kind: "artist".into(),
+            kind: Kind::Artist,
             title: self.name,
             subtitle: "Artist".into(),
             image_url: tile_image(&self.images),
@@ -742,7 +719,7 @@ impl RawPlaylist {
     fn into_item(self) -> Item {
         Item {
             uri: self.uri,
-            kind: "playlist".into(),
+            kind: Kind::Playlist,
             title: self.name,
             subtitle: if self.owner.display_name.is_empty() { "Playlist".into() } else { format!("Playlist · {}", self.owner.display_name) },
             image_url: tile_image(self.images.as_deref().unwrap_or_default()),
@@ -818,7 +795,7 @@ struct RawShow {
 
 impl RawShow {
     fn into_item(self) -> Item {
-        Item { uri: self.uri, kind: "show".into(), title: self.name, subtitle: "Podcast".into(), image_url: tile_image(&self.images), ..Default::default() }
+        Item { uri: self.uri, kind: Kind::Show, title: self.name, subtitle: "Podcast".into(), image_url: tile_image(&self.images), ..Default::default() }
     }
 }
 
@@ -865,7 +842,7 @@ impl RawEpisode {
         });
         Item {
             uri: self.uri,
-            kind: "episode".into(),
+            kind: Kind::Episode,
             title: self.name,
             subtitle,
             image_url: if own.is_empty() { show_image } else { own },
@@ -962,7 +939,7 @@ mod tests {
         }))
         .unwrap();
         let items: Vec<Item> = p.items.unwrap().items.into_iter().filter_map(|e| e.track.or(e.item)).filter_map(PlaylistTrack::into_item).collect();
-        assert_eq!(items.iter().map(|i| i.kind.as_str()).collect::<Vec<_>>(), ["track", "episode"]);
+        assert_eq!(items.iter().map(|i| i.kind).collect::<Vec<_>>(), [Kind::Track, Kind::Episode]);
     }
 
     #[test]

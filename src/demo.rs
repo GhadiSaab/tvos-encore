@@ -9,7 +9,8 @@
 use crate::nav::{Page, Tab};
 use crate::Encore;
 use std::net::SocketAddr;
-use tvos_encore::catalog::Item;
+use tvos_encore::catalog::{Item, Kind};
+use tvos_encore::error::Error;
 use tvos_encore::manager::Status;
 use tvos_encore::oauth::Session;
 use tvos_encore::soloist::Event;
@@ -52,7 +53,7 @@ fn feed(e: &mut Encore, json: &str) {
 fn item(kind: &str, id: &str, title: &str, subtitle: &str) -> Item {
     Item {
         uri: format!("spotify:{kind}:{id}"),
-        kind: kind.into(),
+        kind: Kind::parse(kind),
         title: title.into(),
         subtitle: subtitle.into(),
         image_url: format!("demo:{kind}:{id}"),
@@ -136,20 +137,20 @@ pub fn catalog() -> Catalog {
 pub fn detail(i: &Item) -> Detail {
     let mut header = i.clone();
     if header.image_url.is_empty() {
-        header.image_url = format!("demo:{}:{}", i.kind, i.id());
+        header.image_url = format!("demo:{}:{}", i.kind.as_str(), i.id());
     }
     if header.title.starts_with("Spotify ") || header.title.is_empty() {
         header.title = "City Lights".into();
         header.subtitle = "The Lanterns".into();
     }
     let mut d = Detail { image_url: header.image_url.clone(), ..Default::default() };
-    match i.kind.as_str() {
-        "artist" => {
+    match i.kind {
+        Kind::Artist => {
             d.tracks = songs().into_iter().filter(|s| s.subtitle == "The Lanterns").collect();
             d.albums = catalog().albums;
             d.meta = spotify::join_dot(&["Artist", "Indie Pop"]);
         }
-        "album" => {
+        Kind::Album => {
             let names = ["Night Drive", "Neon Rain", "Paper Moon", "Overpass", "Glasshouse", "Last Train", "City Lights", "After Hours", "Home Again"];
             d.tracks = names
                 .iter()
@@ -160,7 +161,7 @@ pub fn detail(i: &Item) -> Detail {
             header.artist_uri = "spotify:artist:lanterns".into();
             d.meta = spotify::join_dot(&["Album", "2025", "9 songs, 33 min"]);
         }
-        "show" => {
+        Kind::Show => {
             d.tracks = (1..=6)
                 .map(|n| Item {
                     duration_ms: (1800 + n * 240) * 1000,
@@ -194,9 +195,13 @@ pub fn search(query: &str) -> Vec<Shelf> {
 }
 
 fn sign_in(e: &mut Encore) {
-    e.web_session =
-        Some(Session { client_id: "demo-client".into(), access_token: "headless-only".into(), refresh_token: "headless-only".into(), expires_at: u64::MAX });
-    e.catalog = catalog();
+    e.account.set_session(Some(Session {
+        client_id: "demo-client".into(),
+        access_token: "headless-only".into(),
+        refresh_token: "headless-only".into(),
+        expires_at: u64::MAX,
+    }));
+    e.music.catalog = catalog();
 }
 
 /// Run one of the demo steps; whether `step` is one.
@@ -205,11 +210,11 @@ pub fn step(e: &mut Encore, name: &str) -> bool {
         "need-key-demo" => e.status(Status::NeedKey),
         // Set up once, getting a new Soloist build.
         "downloading-demo" => {
-            e.setup = false;
+            e.account.setup = false;
             e.status(Status::Downloading { bytes: 6_300_000 });
         }
         "starting-demo" => {
-            e.setup = false;
+            e.account.setup = false;
             e.status(Status::Starting);
         }
         // Setting up: the phone sent the key, Soloist is on its way.
@@ -217,7 +222,7 @@ pub fn step(e: &mut Encore, name: &str) -> bool {
         // Setting up: the phone's steps done, the TV not picked yet.
         "setup-pick-demo" => {
             e.status(running(Some(80)));
-            e.client_id = "demo-client".into();
+            e.account.client_id = "demo-client".into();
             sign_in(e);
             feed(e, r#"{"type": "auth_state", "logged_in": false, "is_active": false, "device_name": "Living room"}"#);
         }
@@ -230,24 +235,24 @@ pub fn step(e: &mut Encore, name: &str) -> bool {
         "bad-key-demo" => e.status(Status::BadKey),
         // Soloist up, never picked from a phone yet, nobody signed in.
         "waiting-demo" => {
-            e.setup = false;
+            e.account.setup = false;
             e.status(running(Some(80)));
             feed(e, r#"{"type": "auth_state", "logged_in": false, "is_active": false, "device_name": "Living room"}"#);
         }
         // Signed in, the TV paired, nothing playing: Home.
         "home-demo" => {
-            e.setup = false;
+            e.account.setup = false;
             e.status(running(Some(80)));
             sign_in(e);
             feed(e, r#"{"type": "auth_state", "logged_in": true, "is_active": false, "device_name": "Living room"}"#);
-            e.search.history = vec!["night drive".into(), "lo-fi beats".into(), "Mira".into(), "podcasts about design".into()];
+            e.music.search.history = vec!["night drive".into(), "lo-fi beats".into(), "Mira".into(), "podcasts about design".into()];
         }
         // Signed in with an account the household's app doesn't list:
         // Spotify refuses its music (403).
         "not-listed-demo" => {
             step(e, "home-demo");
-            e.catalog = Default::default();
-            e.catalog_error = crate::catalog_error(tvos_encore::spotify::NOT_LISTED).into();
+            e.music.catalog = Default::default();
+            e.music.error = Some(Error::NotListed);
         }
         // A phone picked it: a track plays, with what comes next.
         "playing-demo" | "expiring-demo" => {
@@ -268,15 +273,15 @@ pub fn step(e: &mut Encore, name: &str) -> bool {
                 })
                 .collect();
             feed(e, &format!(r#"{{"type": "queue_changed", "previous": [], "upcoming": [{}]}}"#, upcoming.join(",")));
-            e.saved.insert("spotify:track:nightdrive".into(), true);
+            e.music.saved.insert("spotify:track:nightdrive".into(), true);
         }
         "search-demo" => {
             step(e, "playing-demo");
-            e.pages.clear();
-            e.tab = Tab::Search;
-            e.on_bar = false;
-            e.search.query = "night".into();
-            e.search.results = vec![
+            e.nav.pages.clear();
+            e.nav.tab = Tab::Search;
+            e.nav.on_bar = false;
+            e.music.search.query = "night".into();
+            e.music.search.results = vec![
                 Shelf { title: "Songs".into(), items: songs().into_iter().take(6).collect() },
                 Shelf {
                     title: "Artists".into(),
@@ -291,28 +296,28 @@ pub fn step(e: &mut Encore, name: &str) -> bool {
                     items: vec![item("album", "citylights", "City Lights", "The Lanterns"), item("album", "nightshift", "Night Shift", "Kasa")],
                 },
             ];
-            e.grids[Tab::Search as usize] = Default::default();
-            e.grids[Tab::Search as usize].row = 1;
+            e.nav.grids[Tab::Search as usize] = Default::default();
+            e.nav.grids[Tab::Search as usize].row = 1;
         }
         "library-demo" => {
             step(e, "playing-demo");
-            e.pages.clear();
-            e.tab = Tab::Library;
-            e.bar_focus = Tab::Library as usize;
+            e.nav.pages.clear();
+            e.nav.tab = Tab::Library;
+            e.nav.bar_focus = Tab::Library as usize;
         }
         "album-demo" => {
             step(e, "playing-demo");
-            e.pages.clear();
+            e.nav.pages.clear();
             e.open(Page::detail(item("album", "citylights", "City Lights", "The Lanterns")));
         }
         "artist-demo" => {
             step(e, "playing-demo");
-            e.pages.clear();
+            e.nav.pages.clear();
             e.open(Page::detail(item("artist", "lanterns", "The Lanterns", "Artist")));
-            e.saved.insert("spotify:artist:lanterns".into(), true);
+            e.music.saved.insert("spotify:artist:lanterns".into(), true);
         }
         "account-demo" => {
-            e.setup = false;
+            e.account.setup = false;
             e.status(running(Some(80)));
             feed(e, r#"{"type": "auth_state", "logged_in": true, "is_active": false, "device_name": "Living room"}"#);
             e.spotify_account();
