@@ -168,12 +168,19 @@ From TV OS: **App Store** > Encore > Install. Or add this repository in
 cargo test --workspace          # the bridge, a made-up Soloist end to end, headless renders
 tools/package.sh                # dist/tvos-encore-<version>-x86_64-linux-gnu.tar.gz
 tools/screenshots.sh            # docs/screenshots/
+cargo run --example pair        # the phone setup from a terminal: QR code, relay, real sign-in
 ```
 
 `fake-soloist` (src/bin/) is a made-up Soloist for the tests: it serves
 the WebSocket API and plays a tone through the bridge. It isn't packaged.
 Running Encore with `ENCORE_SOLOIST=/path/to/soloist` uses that Soloist
 instead of downloading one.
+
+`cargo run --example pair` runs the phone setup without TV OS: it prints
+the QR code in the terminal and signs in for real. With no
+`--client-id`, the phone page shows what a build without one shows: the
+guide to your own Spotify app. `--key` asks for a Soloist key too (it is
+only counted, never shown).
 
 ## License
 
