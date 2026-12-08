@@ -101,8 +101,9 @@ Search, the library and Home use Spotify's Web API with Authorization Code
 + PKCE. Encore has no client ID of its own: each household makes its own
 free app on Spotify for Developers (step 2 above), so nobody waits on
 anyone's list, and no secret is involved (PKCE needs none). Spotify allows
-a Development Mode app its owner and up to five accounts added under
-**User Management**. Any app needs this redirect URI:
+a Development Mode app only the accounts added under **User Management**
+(up to five), so the phone page has a step for it: add the Spotify account
+that will sign in on the TV. Any app needs this redirect URI:
 
 ```text
 https://ghadisaab.github.io/tvos-encore/oauth-callback/

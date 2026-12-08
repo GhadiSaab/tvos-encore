@@ -66,6 +66,7 @@
         <div>App description</div><div class="copy"><code id="own-desc">Spotify on my TV</code><button class="secondary" data-copy="own-desc">Copy</button></div>
         <div>Redirect URI, then tap <b>Add</b></div><div class="copy"><code id="own-redirect">https://ghadisaab.github.io/tvos-encore/oauth-callback/</code><button class="secondary" data-copy="own-redirect">Copy</button></div></li>
       <li>Tick <b>Web API</b> and the terms, then <b>Save</b>.</li>
+      <li>Give your account access: on your app's page, open <b>Settings</b>, then <b>User Management</b>. Add your name and the email of the Spotify account you'll sign in with, then <b>Add user</b>. Spotify only lets accounts listed there use the app, so add everyone who will sign in on this TV (up to five).</li>
       <li>Copy the <b>Client ID</b> at the top of your new app's page:
         <div class="field">
           <input id="own-id" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Client ID">
@@ -82,7 +83,7 @@
     <p>Brings your playlists, albums and library to the TV. Your password stays with Spotify.</p>
     <button class="primary" id="sign-in">Sign in to Spotify</button>
     <p id="sign-in-wait">First add your Spotify app above.</p>
-    <p>If Spotify says the app isn't for you, open your app on Spotify, then <b>User Management</b>, and add your Spotify email.</p>
+    <p>Signing in with an account that isn't in your app's <b>User Management</b> list fails: add its email there first (your app on Spotify, <b>Settings</b>, <b>User Management</b>).</p>
     <button class="link" id="other-app" hidden>Use a different Spotify app</button>
     <p class="err" id="account-err" hidden></p>
   </section>
