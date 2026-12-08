@@ -1,7 +1,7 @@
 [package]
 name = "tvos-encore"
 description = "Encore for TV OS: the TV as a Spotify Connect speaker, with Spotify's Soloist player"
-version = "0.3.8"
+version = "0.3.9"
 edition = "2021"
 rust-version = "1.96"
 license = "GPL-3.0-or-later"
@@ -16,7 +16,7 @@ members = [".", "pulse-bridge"]
 
 [dependencies]
 # The TV OS app SDK, at the commit of TV OS with audio streams (decision
-# 0035 there). Bump the three together.
+# 0041 there). Bump the three together.
 tvos-app = { git = "https://github.com/GhadiSaab/tvos", rev = "2ad89a3e5b1ec5849442547668415a58c1e454b3" }
 tvos-http = { git = "https://github.com/GhadiSaab/tvos", rev = "2ad89a3e5b1ec5849442547668415a58c1e454b3" }
 # The UI's generated code uses slint directly: the same version as the SDK.

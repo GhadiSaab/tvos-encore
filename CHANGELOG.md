@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.3.9] - 2026-12-08
+
+- The phone page has a step for User Management: Spotify only lets the
+  accounts listed there use your app, so you add the account that will
+  sign in, right after making the app.
+- Signed in with an account your app doesn't list? Home and Library now
+  say to add it under User Management, instead of asking you to check the
+  TV's connection.
+- TV OS's decision for Encore is 0041 now.
+
 ## [0.3.8] - 2026-12-08
 
 - Each household uses its own Spotify app: Encore no longer has a built-in
