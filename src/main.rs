@@ -56,10 +56,17 @@ pub struct Encore {
     pub nav: Nav,
 
     pub images: Images,
+    /// The focus resting on a tile: its page is fetched ahead.
+    dwell: slint::Timer,
+    /// The tabs' rows as last made, and what they were made from.
+    rows: RefCell<Option<(nav::RowsKey, std::rc::Rc<Vec<nav::Row>>)>>,
     /// The Web API's requests.
     web: Pool,
     /// Covers, fetched and decoded.
     fetch: Pool,
+    /// On screen (not covered by the keyboard or the player): covers,
+    /// the clock and fetching ahead wait while it isn't.
+    pub visible: bool,
     /// The keyboard's request, and what it's for.
     pub input: Option<(u32, Input)>,
     /// The clock positions are read at: the wall clock, or, headless, a
@@ -113,17 +120,23 @@ fn main() {
         None
     });
     let setup = session.is_none() && store.get_string(account::SETUP_DONE_KEY).ok().flatten().is_none();
+    // The music as last loaded, on screen at once; Spotify is asked again
+    // as soon as Soloist is up.
+    let kept = if session.is_some() { app.cache_storage().get_json::<spotify::Catalog>(music::CATALOG_KEY).ok().flatten() } else { None };
     let view = draw::View::new(&ui);
     let encore = Encore {
         app: app.clone(),
         ui: ui.clone_strong(),
         player: Player::new(device_name),
         account: Account::new(session, client_id, setup),
-        music: Music::new(recent, history),
+        music: Music { catalog: kept.unwrap_or_default(), ..Music::new(recent, history) },
         nav: Nav::new(),
         images: Images::default(),
+        rows: RefCell::new(None),
+        dwell: slint::Timer::default(),
         web: Pool::new("web", 4),
         fetch: Pool::new("covers", images::RUNNING),
+        visible: true,
         input: None,
         now_ms: None,
         view,
@@ -142,6 +155,8 @@ fn main() {
             let mut handled = false;
             with(|e| {
                 handled = demo::step(e, step);
+                // The demo sets the music's parts directly.
+                e.music.touch();
                 e.draw();
             });
             handled
@@ -170,8 +185,17 @@ fn main() {
 impl Encore {
     fn event(&mut self, event: Event) {
         match event {
-            Event::Action { action, .. } => self.action(action),
+            Event::Action { action, .. } => {
+                self.action(action);
+                self.focus_moved();
+            }
             Event::Preferences(p) => self.ui.set_reduce_motion(p.reduce_motion),
+            Event::Visible(v) => {
+                self.visible = v;
+                if !v {
+                    self.dwell.stop();
+                }
+            }
             Event::Audio(AudioEvent::Started { path }) => {
                 if let Some(a) = &self.player.audio {
                     a.started(path);
@@ -289,12 +313,13 @@ impl Encore {
 
     /// Fetch the covers asked for since the last time, nearest first.
     pub fn fetch_pictures(&mut self) {
-        if tvos_app::headless() {
+        if tvos_app::headless() || !self.visible {
             return;
         }
         for (url, size) in self.images.start() {
+            let cache = self.app.cache_storage().clone();
             self.fetch.run(move || {
-                let r = images::fetch(&url, size);
+                let r = images::fetch(&url, size, &cache);
                 post(move |e| e.images.finished((url, size), r));
             });
         }

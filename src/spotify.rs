@@ -10,7 +10,7 @@
 use crate::catalog::{Item, Kind};
 use crate::error::{Error, Result};
 use crate::http::{self, Body};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use url::Url;
 
@@ -20,14 +20,14 @@ const LIMIT: u64 = 4 << 20;
 const TILE_WIDTH: u32 = 300;
 
 /// A row of music, titled: Home's, the library's, search's.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Shelf {
     pub title: String,
     pub items: Vec<Item>,
 }
 
 /// What Home and the library show: the viewer's own music.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Catalog {
     pub recent: Vec<Item>,
     pub top_tracks: Vec<Item>,
@@ -36,6 +36,8 @@ pub struct Catalog {
     pub albums: Vec<Item>,
     pub artists: Vec<Item>,
     pub shows: Vec<Item>,
+    /// It holds the viewer's music (from Spotify, or kept from before).
+    #[serde(default)]
     pub loaded: bool,
 }
 
@@ -77,7 +79,7 @@ pub fn liked_songs() -> Item {
 }
 
 /// An album's, a playlist's, an artist's or a show's page.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Detail {
     /// What it is, as Spotify names it now (a link opened bare has no
     /// name until this comes).

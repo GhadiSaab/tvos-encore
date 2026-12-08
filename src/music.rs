@@ -2,13 +2,17 @@
 //! played here, and what's in Liked Songs.
 
 use crate::Encore;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::time::{Duration, Instant};
 use tvos_app::Tone;
 use tvos_encore::catalog::{Item, Kind, Library};
 use tvos_encore::error::{Error, Result};
-use tvos_encore::spotify::{Catalog, Shelf};
+use tvos_encore::spotify::{Catalog, Detail, Shelf};
 
 pub const SEARCHES_KEY: &str = "recent-searches";
+/// Home's and the library's music as last loaded, in the cache: shown at
+/// once on the next start while Spotify is asked again.
+pub const CATALOG_KEY: &str = "catalog-v1";
 
 /// Search: what was asked, what came, what was asked before.
 #[derive(Default)]
@@ -20,10 +24,46 @@ pub struct Search {
     pub history: Vec<String>,
 }
 
+/// Pages fetched lately, in memory: one opened again within a few minutes,
+/// or fetched while its tile had the focus, shows without asking Spotify.
+#[derive(Default)]
+pub struct Pages {
+    kept: HashMap<String, (Detail, Instant)>,
+    order: VecDeque<String>,
+    /// Being fetched ahead now.
+    pub fetching: HashSet<String>,
+}
+
+/// How long a fetched page is taken as it is.
+const PAGE_FRESH: Duration = Duration::from_secs(300);
+/// Pages kept in memory.
+const PAGES_KEPT: usize = 24;
+
+impl Pages {
+    /// `key`'s page, if it was fetched lately.
+    pub fn fresh(&self, key: &str) -> Option<&Detail> {
+        self.kept.get(key).filter(|(_, at)| at.elapsed() < PAGE_FRESH).map(|(d, _)| d)
+    }
+
+    pub fn put(&mut self, key: String, detail: Detail) {
+        self.order.retain(|k| *k != key);
+        self.order.push_back(key.clone());
+        self.kept.insert(key, (detail, Instant::now()));
+        while self.order.len() > PAGES_KEPT {
+            if let Some(old) = self.order.pop_front() {
+                self.kept.remove(&old);
+            }
+        }
+    }
+}
+
 pub struct Music {
     /// What played on this TV, for when Spotify has no history to give.
     pub recent: Library,
     pub catalog: Catalog,
+    /// The catalog came from Spotify since Encore started (not only from
+    /// the cache).
+    pub fresh: bool,
     pub loading: bool,
     /// Why the catalog didn't load.
     pub error: Option<Error>,
@@ -31,11 +71,31 @@ pub struct Music {
     /// Songs in Liked Songs (and albums saved, artists followed), as far
     /// as Encore knows.
     pub saved: HashMap<String, bool>,
+    /// Bumped whenever what the tabs' rows are made of changes (the
+    /// catalog, what played here, search): the rows are made again only
+    /// then, not on every key press.
+    pub version: u64,
+    pub pages: Pages,
 }
 
 impl Music {
     pub fn new(recent: Library, history: Vec<String>) -> Music {
-        Music { recent, catalog: Catalog::default(), loading: false, error: None, search: Search { history, ..Default::default() }, saved: HashMap::new() }
+        Music {
+            recent,
+            catalog: Catalog::default(),
+            fresh: false,
+            loading: false,
+            error: None,
+            search: Search { history, ..Default::default() },
+            saved: HashMap::new(),
+            version: 0,
+            pages: Pages::default(),
+        }
+    }
+
+    /// What the rows are made of changed.
+    pub fn touch(&mut self) {
+        self.version += 1;
     }
 
     pub fn is_saved(&self, uri: &str) -> bool {
@@ -64,9 +124,18 @@ impl Encore {
             |api| api.catalog(),
             |e, r| {
                 e.music.loading = false;
+                // Signed out meanwhile: this was the other account's.
+                if !e.account.signed_in() {
+                    return;
+                }
                 match r {
                     Ok(c) => {
+                        if let Err(err) = e.app.cache_storage().set_json(CATALOG_KEY, &c) {
+                            log::warn!("encore: your music couldn't be kept: {err}");
+                        }
                         e.music.catalog = c;
+                        e.music.fresh = true;
+                        e.music.touch();
                         e.music.error = None;
                     }
                     Err(err) => {
@@ -92,6 +161,7 @@ impl Encore {
         search.error.clear();
         search.searching = true;
         search.results.clear();
+        self.music.touch();
         if tvos_app::headless() {
             return self.found(Ok(crate::demo::search(&query)));
         }
@@ -100,6 +170,7 @@ impl Encore {
 
     fn found(&mut self, r: Result<Vec<Shelf>>) {
         self.music.search.searching = false;
+        self.music.touch();
         match r {
             Ok(shelves) => {
                 self.music.search.results = shelves;
@@ -165,5 +236,25 @@ impl Encore {
                 }
             },
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pages_fetched_lately_are_kept_the_newest_two_dozen() {
+        let mut pages = Pages::default();
+        for n in 0..30 {
+            pages.put(format!("page-album-{n}"), Detail { meta: n.to_string(), ..Default::default() });
+        }
+        assert!(pages.fresh("page-album-5").is_none(), "the oldest went");
+        assert_eq!(pages.fresh("page-album-29").map(|d| d.meta.as_str()), Some("29"));
+        // Put again, a page is the newest.
+        pages.put("page-album-6".into(), Detail::default());
+        pages.put("page-album-100".into(), Detail::default());
+        assert!(pages.fresh("page-album-6").is_some());
+        assert!(pages.fresh("page-album-7").is_none());
     }
 }

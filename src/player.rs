@@ -146,7 +146,7 @@ impl Encore {
         }
         self.player.status = s;
         self.soloist_changed();
-        if self.player.running() && !self.music.catalog.loaded {
+        if self.player.running() && !self.music.fresh {
             self.load_catalog();
         }
     }
@@ -193,6 +193,7 @@ impl Encore {
             return;
         };
         self.music.recent.remember(item);
+        self.music.touch();
         if let Err(err) = self.app.local_storage().set_json(catalog::RECENT_KEY, &self.music.recent) {
             log::warn!("encore: recent music couldn't be saved: {err}");
         }

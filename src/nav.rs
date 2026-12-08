@@ -9,6 +9,7 @@
 use crate::music::Search;
 use crate::Encore;
 use slint::Global;
+use std::rc::Rc;
 use tvos_app::{Action, Tone};
 use tvos_encore::catalog::{Item, Kind};
 use tvos_encore::manager::{Ask, Status};
@@ -93,6 +94,9 @@ pub struct Grid {
     pub firsts: Vec<usize>,
 }
 
+/// How long the focus rests on a tile before its page is fetched ahead.
+const DWELL: std::time::Duration = std::time::Duration::from_millis(300);
+
 /// Tiles on screen in a shelf at once.
 pub const SHELF_SPAN: usize = 5;
 
@@ -133,6 +137,16 @@ pub enum RowKind {
     Field = 1,
     Words = 2,
     Card = 3,
+}
+
+/// What a tab's rows are made from: when it's the same, so are they.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RowsKey {
+    tab: Tab,
+    music: u64,
+    signed_in: bool,
+    logged_in: bool,
+    device_name: String,
 }
 
 /// What a card does when picked, other than music.
@@ -214,6 +228,11 @@ impl Page {
     pub fn now_playing() -> Page {
         Page::NowPlaying { row: 1, col: PLAY }
     }
+}
+
+/// A page's name in the cache.
+pub fn page_key(item: &Item) -> String {
+    format!("page-{}-{}", item.kind.as_str(), item.id())
 }
 
 /// The player's controls, left to right.
@@ -317,8 +336,27 @@ impl Encore {
         }
     }
 
-    /// The rows of a tab.
-    pub fn rows(&self, tab: Tab) -> Vec<Row> {
+    /// The rows of a tab: made again only when what they're made of
+    /// changed, so a key press costs no copying of shelves.
+    pub fn rows(&self, tab: Tab) -> Rc<Vec<Row>> {
+        let key = RowsKey {
+            tab,
+            music: self.music.version,
+            signed_in: self.account.signed_in(),
+            logged_in: self.player.playback.logged_in,
+            device_name: self.player.device_name.clone(),
+        };
+        if let Some((k, rows)) = &*self.rows.borrow() {
+            if *k == key {
+                return rows.clone();
+            }
+        }
+        let rows = Rc::new(self.make_rows(tab));
+        *self.rows.borrow_mut() = Some((key, rows.clone()));
+        rows
+    }
+
+    fn make_rows(&self, tab: Tab) -> Vec<Row> {
         let mut rows = Vec::new();
         let signed_in = self.account.signed_in();
         let music = &self.music;
@@ -412,11 +450,26 @@ impl Encore {
         if !self.account.signed_in() {
             return;
         }
+        let cache = self.app.cache_storage().clone();
         let Some(Page::Detail(d)) = self.nav.pages.last_mut() else { return };
         if tvos_app::headless() {
             d.data = Some(crate::demo::detail(&d.item));
             return;
         }
+        let kept = page_key(&d.item);
+        // Fetched lately (or while its tile had the focus): as it is.
+        if let Some(fresh) = self.music.pages.fresh(&kept) {
+            d.data = Some(fresh.clone());
+            d.loading = false;
+            let uris = [d.item.uri.clone(), fresh.header.uri.clone()];
+            for uri in uris {
+                self.check_saved(&uri);
+            }
+            return;
+        }
+        // Opened before: on screen at once, from the cache, while Spotify
+        // is asked again.
+        d.data = cache.get_json::<Detail>(&kept).ok().flatten();
         d.loading = true;
         let item = d.item.clone();
         self.check_saved(&item.uri);
@@ -424,22 +477,84 @@ impl Encore {
         self.web(
             move |api| api.detail(&item),
             move |e, r| {
+                let data = r.map_err(|err| log::warn!("encore: a page: {err}")).ok();
+                if let Some(data) = &data {
+                    if let Err(err) = e.app.cache_storage().set_json(&kept, data) {
+                        log::warn!("encore: a page couldn't be kept: {err}");
+                    }
+                    e.music.pages.put(kept, data.clone());
+                }
                 // The page may have closed or another opened since.
                 let Some(d) = e.nav.pages.iter_mut().rev().find_map(|p| match p {
-                    Page::Detail(d) if (d.item.uri.clone(), d.item.kind) == key && d.data.is_none() => Some(d),
+                    Page::Detail(d) if (d.item.uri.clone(), d.item.kind) == key && d.loading => Some(d),
                     _ => None,
                 }) else {
                     return;
                 };
                 d.loading = false;
-                match r {
-                    Ok(data) => {
-                        // A link opened bare: its URI as Spotify names it.
-                        let uri = data.header.uri.clone();
-                        d.data = Some(data);
-                        e.check_saved(&uri);
+                let Some(data) = data else { return };
+                // A link opened bare: its URI as Spotify names it.
+                let uri = data.header.uri.clone();
+                d.data = Some(data);
+                // The list may have changed under the focus.
+                let n = d.list().len();
+                if d.on_list {
+                    if n == 0 {
+                        d.on_list = false;
+                        d.focus = 0;
+                    } else {
+                        d.focus = d.focus.min(n - 1);
                     }
-                    Err(err) => log::warn!("encore: a page: {err}"),
+                }
+                e.check_saved(&uri);
+            },
+        );
+    }
+
+    /// The music focused in a tab's rows, if any.
+    fn focused_item(&self) -> Option<Item> {
+        if self.screen() != Screen::Browse || self.nav.on_bar || self.nav.tab == Tab::Settings {
+            return None;
+        }
+        let rows = self.rows(self.nav.tab);
+        let grid = &self.nav.grids[self.nav.tab as usize];
+        rows.get(grid.row)?.entries.get(grid.col(grid.row))?.item().cloned()
+    }
+
+    /// The focus moved: if it rests on an album, a playlist, an artist or
+    /// a podcast, fetch its page ahead, so OK opens it filled.
+    pub fn focus_moved(&mut self) {
+        let Some(item) = self.focused_item().filter(|i| !i.kind.plays() && self.account.signed_in()) else {
+            self.dwell.stop();
+            return;
+        };
+        let key = page_key(&item);
+        if self.music.pages.fresh(&key).is_some() || self.music.pages.fetching.contains(&key) {
+            return;
+        }
+        self.dwell.start(slint::TimerMode::SingleShot, DWELL, move || {
+            crate::with(|e| {
+                if e.focused_item().is_some_and(|i| page_key(&i) == key) {
+                    e.fetch_page_ahead(item.clone());
+                }
+            })
+        });
+    }
+
+    fn fetch_page_ahead(&mut self, item: Item) {
+        let key = page_key(&item);
+        if !self.music.pages.fetching.insert(key.clone()) {
+            return;
+        }
+        self.web(
+            move |api| api.detail(&item),
+            move |e, r| {
+                e.music.pages.fetching.remove(&key);
+                if let Ok(data) = r {
+                    if let Err(err) = e.app.cache_storage().set_json(&key, &data) {
+                        log::warn!("encore: a page couldn't be kept: {err}");
+                    }
+                    e.music.pages.put(key, data);
                 }
             },
         );
@@ -578,7 +693,7 @@ impl Encore {
             if tab != self.nav.tab {
                 self.nav.tab = tab;
                 self.nav.confirm_forget = false;
-                if tab != Tab::Settings && tab != Tab::Search && !self.music.catalog.loaded {
+                if tab != Tab::Settings && tab != Tab::Search && !self.music.fresh {
                     self.load_catalog();
                 }
             }

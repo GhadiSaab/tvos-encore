@@ -74,6 +74,7 @@ pub struct View {
     page_tracks: List<Card>,
     page_buttons: List<crate::Button>,
     up_next: List<Card>,
+    setup_steps: List<crate::SetupRow>,
     /// What the QR codes say now.
     qr_url: String,
 }
@@ -88,6 +89,7 @@ impl View {
             page_tracks: List::new(),
             page_buttons: List::new(),
             up_next: List::new(),
+            setup_steps: List::new(),
             qr_url: String::new(),
         };
         let browse = BrowseView::get(ui);
@@ -98,6 +100,7 @@ impl View {
         page.set_tracks(v.page_tracks.rc());
         page.set_buttons(v.page_buttons.rc());
         TrackView::get(ui).set_up_next(v.up_next.rc());
+        SetupView::get(ui).set_steps(v.setup_steps.rc());
         v
     }
 }
@@ -142,27 +145,28 @@ impl Encore {
             Screen::Setup => self.draw_setup(),
             Screen::Account => {}
         }
+        self.fetch_pictures();
     }
 
     /// Setting up: the steps, what the screen's right half shows, the button.
     fn draw_setup(&mut self) {
         let steps = self.setup_steps();
         let current = steps.iter().position(|s| !s.done);
-        let rows: Vec<crate::SetupRow> = steps
+        let rows: Vec<(u64, crate::SetupRow)> = steps
             .iter()
             .enumerate()
-            .map(|(i, s)| crate::SetupRow {
-                title: s.title.as_str().into(),
-                detail: s.detail.as_str().into(),
-                state: if s.done {
+            .map(|(i, s)| {
+                let state = if s.done {
                     2
                 } else if Some(i) == current {
                     1
                 } else {
                     0
-                },
+                };
+                (key((s.title.as_str(), s.detail.as_str(), state)), crate::SetupRow { title: s.title.as_str().into(), detail: s.detail.as_str().into(), state })
             })
             .collect();
+        self.view.setup_steps.sync(rows);
         let phone_left = steps[..3].iter().any(|s| !s.done);
         // 0 the code, 1 pick the TV, 2 all set.
         let stage = if phone_left || self.account.changing_key {
@@ -181,7 +185,6 @@ impl Encore {
             "Finish later"
         };
         let setup = SetupView::get(&self.ui);
-        setup.set_steps(ModelRc::new(VecModel::from(rows)));
         setup.set_stage(stage);
         setup.set_button(button.into());
         setup.set_button_icon(if need_key {
@@ -193,11 +196,10 @@ impl Encore {
         });
     }
 
-    /// A picture, fetched if it isn't here yet.
+    /// A picture, asked for if it isn't here yet (fetched once the draw
+    /// is done).
     pub fn picture(&mut self, url: &str, size: Size) -> Option<crate::images::Picture> {
-        let p = self.images.want(url, size);
-        self.fetch_pictures();
-        p
+        self.images.want(url, size)
     }
 
     /// A row's card: music, or one that does something.
@@ -263,7 +265,7 @@ impl Encore {
         };
         let mut y = 0.0;
         let mut tops = Vec::with_capacity(rows.len());
-        for r in &rows {
+        for r in rows.iter() {
             tops.push(y);
             y += step(r.kind);
         }
@@ -349,7 +351,7 @@ impl Encore {
         }
         let empty = d.data.as_ref().is_some_and(|x| x.tracks.is_empty() && x.albums.is_empty());
         let note = match header.kind {
-            _ if d.loading => "Loading…",
+            _ if d.loading && d.data.is_none() => "Loading…",
             Kind::Playlist if empty => "Spotify shows the songs of your own playlists only. Play starts this one all the same.",
             Kind::Album | Kind::Show | Kind::Collection | Kind::Artist if empty => "Nothing here yet.",
             _ => "",
@@ -477,7 +479,7 @@ impl Encore {
     }
 
     pub fn draw_position(&self) {
-        if !matches!(self.screen(), Screen::NowPlaying) {
+        if !self.visible || !matches!(self.screen(), Screen::NowPlaying) {
             return;
         }
         let track = TrackView::get(&self.ui);

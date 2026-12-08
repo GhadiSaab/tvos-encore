@@ -8,6 +8,7 @@
 
 use slint::{Rgb8Pixel, SharedPixelBuffer};
 use std::collections::{HashMap, HashSet, VecDeque};
+use tvos_app::CacheStorage;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Size {
@@ -58,6 +59,8 @@ pub struct Images {
     asked: HashSet<Key>,
     failed: HashSet<String>,
     running: usize,
+    /// Asked for since the last `start`: what's on screen and near it.
+    wanted: HashSet<Key>,
 }
 
 impl Images {
@@ -75,6 +78,7 @@ impl Images {
         if let Some(p) = self.done.get(&key) {
             return Some(p.clone());
         }
+        self.wanted.insert(key.clone());
         if url.starts_with("demo:") {
             self.finished(key.clone(), Ok(demo(url, size)));
             return self.done.get(&key).cloned();
@@ -85,8 +89,18 @@ impl Images {
         None
     }
 
-    /// The fetches to start now.
+    /// The fetches to start now, once a draw has asked for what it shows.
+    /// Pictures asked for before but not by this draw (scrolled past, a
+    /// page closed) are dropped instead of fetched.
     pub fn start(&mut self) -> Vec<(String, Size)> {
+        let wanted = std::mem::take(&mut self.wanted);
+        self.waiting.retain(|k| {
+            let keep = wanted.contains(k);
+            if !keep {
+                self.asked.remove(k);
+            }
+            keep
+        });
         let mut jobs = Vec::new();
         while self.running < RUNNING {
             let Some(key) = self.waiting.pop_back() else { break };
@@ -126,11 +140,38 @@ impl Images {
     }
 }
 
-/// Fetch and decode, on a worker thread.
-pub fn fetch(url: &str, size: Size) -> Result<Decoded, String> {
-    let bytes = tvos_encore::http::get(url, None, 8 << 20).map_err(|e| e.to_string())?;
-    let img = image::load_from_memory(&bytes).map_err(|e| e.to_string())?.to_rgb8();
+/// Fetch (from the cache if it was fetched before) and decode, on a
+/// worker thread.
+pub fn fetch(url: &str, size: Size, cache: &CacheStorage) -> Result<Decoded, String> {
+    let key = cache_key(url);
+    let bytes = match cache.get(&key).ok().flatten() {
+        Some(bytes) => bytes,
+        None => {
+            let bytes = tvos_encore::http::get(url, None, 8 << 20).map_err(|e| e.to_string())?;
+            if let Err(err) = cache.set(&key, &bytes) {
+                log::warn!("encore: a cover couldn't be kept: {err}");
+            }
+            bytes
+        }
+    };
+    let img = match image::load_from_memory(&bytes) {
+        Ok(img) => img.to_rgb8(),
+        Err(err) => {
+            // Not a picture after all: don't keep it.
+            let _ = cache.remove(&key);
+            return Err(err.to_string());
+        }
+    };
     Ok(decode(img, size))
+}
+
+/// A cover's name in the cache: its address, hashed (keys are letters,
+/// digits and dashes).
+fn cache_key(url: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let hash = Sha256::digest(url.as_bytes());
+    let hex: String = hash[..12].iter().map(|b| format!("{b:02x}")).collect();
+    format!("cover-{hex}")
 }
 
 fn decode(img: image::RgbImage, size: Size) -> Decoded {
@@ -182,4 +223,37 @@ pub fn demo(url: &str, size: Size) -> Decoded {
         image::Rgb(c.map(|ch| ((ch + glow * 0.45 + stripe).clamp(0.0, 1.0) * 255.0) as u8))
     });
     decode(img, size)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn covers_scrolled_past_before_their_turn_are_not_fetched() {
+        let mut images = Images::default();
+        for n in 0..8 {
+            images.want(&format!("https://i/{n}"), Size::Tile);
+        }
+        // Four at a time, the latest asked first.
+        let first: Vec<String> = images.start().into_iter().map(|(u, _)| u).collect();
+        assert_eq!(first, ["https://i/7", "https://i/6", "https://i/5", "https://i/4"]);
+        // The next draw shows only 2 and 9: 0, 1 and 3 are dropped.
+        images.want("https://i/2", Size::Tile);
+        images.want("https://i/9", Size::Tile);
+        images.finished(("https://i/7".into(), Size::Tile), Err("gone".into()));
+        let next: Vec<String> = images.start().into_iter().map(|(u, _)| u).collect();
+        assert_eq!(next, ["https://i/9"], "one slot free, the newest wanted");
+        images.finished(("https://i/6".into(), Size::Tile), Err("gone".into()));
+        images.want("https://i/2", Size::Tile);
+        assert_eq!(images.start(), [("https://i/2".to_string(), Size::Tile)]);
+        assert!(images.start().is_empty(), "nothing else was kept waiting");
+    }
+
+    #[test]
+    fn a_cover_s_cache_key_is_a_valid_store_key() {
+        let k = cache_key("https://i.scdn.co/image/ab67616d00001e02ff9ca10b55ce82ae553c8228");
+        assert!(k.starts_with("cover-") && k.len() == 30);
+        assert!(k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'));
+    }
 }

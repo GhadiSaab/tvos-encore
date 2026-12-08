@@ -200,8 +200,11 @@ impl Encore {
         self.app.flash("The account was forgotten", Tone::Info);
         self.music.recent = Library::default();
         self.music.catalog = Catalog::default();
+        self.music.fresh = false;
         self.music.search = Default::default();
+        self.music.touch();
         self.account.set_session(None);
+        self.forget_cache();
         self.nav.pages.clear();
         self.images.clear();
         self.nav.home();
@@ -225,7 +228,10 @@ impl Encore {
         if self.account.signed_in() {
             self.account.set_session(None);
             self.music.catalog = Catalog::default();
+            self.music.fresh = false;
             self.music.search.results.clear();
+            self.music.touch();
+            self.forget_cache();
             if let Err(err) = self.app.local_storage().remove(oauth::SESSION_KEY) {
                 log::warn!("encore: the sign-out couldn't be saved: {err}");
             }
@@ -275,6 +281,14 @@ impl Encore {
                 }
             });
         });
+    }
+
+    /// What was kept of the account's music (its catalog, its pages, the
+    /// covers): never shown to another account.
+    fn forget_cache(&self) {
+        if let Err(err) = self.app.cache_storage().clear() {
+            log::warn!("encore: the cache couldn't be emptied: {err}");
+        }
     }
 
     fn save_session(&self, session: &oauth::Session) {

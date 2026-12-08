@@ -100,10 +100,10 @@ network.
 | --- | --- |
 | ![Pick the TV once](docs/screenshots/pair.png) | ![Settings](docs/screenshots/settings.png) |
 
-In TV OS's virtual machine, phones see the TV when the host has Python's
-zeroconf: `run-qemu.sh` advertises the VM's Spotify Connect speaker on
-the host's network
-([RichardDorian/tvos#64](https://github.com/RichardDorian/tvos/pull/64)).
+In TV OS's virtual machine (`just run-qemu`), the VM sits on libvirt's
+`virbr0` bridge with the host, so Spotify on the host sees the TV's
+Spotify Connect speaker over mDNS. Phones on the LAN don't reach that
+bridge: pick the TV from Spotify on the host.
 
 ### The Spotify Web API client
 

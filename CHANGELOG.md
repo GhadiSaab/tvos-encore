@@ -1,5 +1,21 @@
 # Changelog
 
+## [Unreleased]
+
+- Home and the library open with your music at once: what was last
+  loaded is kept on the TV and shown while Spotify is asked again.
+- Pages you've opened before show at once too, then refresh; one you open
+  again within five minutes doesn't ask Spotify at all.
+- Rest on an album, a playlist, an artist or a podcast for a moment and
+  its page is fetched ahead, so OK opens it filled.
+- Covers are kept on the TV (the system takes them back when it needs
+  room), and covers scrolled past before their turn aren't fetched.
+- Nothing is fetched or redrawn while Encore is covered.
+- Moving the focus no longer rebuilds the rows.
+- Signing out or forgetting the account empties what Encore kept.
+- Under the hood: one Spotify session refresh at a time (two at once
+  could sign you out), one connection pool, and one Slint file per screen.
+
 ## [0.4.0] - 2026-12-08
 
 - Setting up stays on the TV until it's done: the four steps (the
