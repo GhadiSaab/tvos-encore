@@ -11,8 +11,6 @@ on:
 permissions:
   contents: write
 
-env:
-
 jobs:
   release:
     runs-on: ubuntu-24.04
