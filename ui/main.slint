@@ -39,6 +39,9 @@ export struct Row {
     kind: int,
     title: string,
     y: length,
+    // A shelf's index of `cards`' first tile: only the tiles near what
+    // shows are in it.
+    first: int,
     cards: [Card],
 }
 
@@ -769,10 +772,10 @@ export component EncoreWindow inherits Window {
                     property <length> shift: 0px - root.firsts[r] * 340px;
                     animate shift { duration: Theme.row-scroll; easing: Theme.ease; }
                     for card[c] in row.cards: Tile {
-                        x: 96px + c * 340px + parent.shift;
+                        x: 96px + (row.first + c) * 340px + parent.shift;
                         y: 70px;
                         card: card;
-                        focused: !root.on-bar && root.row-focus == r && root.col-focus == c;
+                        focused: !root.on-bar && root.row-focus == r && root.col-focus == row.first + c;
                     }
                 }
                 if row.kind == 1: Rectangle {

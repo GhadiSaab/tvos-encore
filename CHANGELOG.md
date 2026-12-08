@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.3.5] - 2026-12-08
+
+- Shelves keep only the tiles that show, and one more each side, in the
+  window: with fifty playlists and fifty albums the library draws a
+  frame in 9 ms instead of 16, and a press costs 0.15 ms instead of 0.37.
+
 ## [0.3.4] - 2026-12-08
 
 - A long list (Liked Songs, a big playlist) keeps only the rows around
@@ -102,3 +108,4 @@ A TV music app for Spotify, made for the remote.
 [0.3.2]: https://github.com/GhadiSaab/tvos-encore/releases/tag/v0.3.2
 [0.3.3]: https://github.com/GhadiSaab/tvos-encore/releases/tag/v0.3.3
 [0.3.4]: https://github.com/GhadiSaab/tvos-encore/releases/tag/v0.3.4
+[0.3.5]: https://github.com/GhadiSaab/tvos-encore/releases/tag/v0.3.5

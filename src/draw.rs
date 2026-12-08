@@ -207,10 +207,15 @@ impl Encore {
         for (i, r) in rows.iter().enumerate() {
             let near_row = i + NEAR_ROWS >= focus_row && i <= focus_row + NEAR_ROWS;
             let first = grid.first(i);
+            // A shelf holds the tiles that show and one more each side, so
+            // that sliding brings in a tile already drawn.
+            let (lo, n) = if r.kind == RowKind::Shelf { (first.saturating_sub(1), crate::nav::SHELF_SPAN + 3) } else { (0, r.items.len()) };
             let cards: Vec<(u64, Card)> = r
                 .items
                 .iter()
                 .enumerate()
+                .skip(lo)
+                .take(n)
                 .map(|(c, item)| {
                     let near = near_row && c + 1 >= first && c <= first + crate::nav::SHELF_SPAN + 1;
                     let card = self.card(item, Size::Tile, near);
@@ -218,8 +223,8 @@ impl Encore {
                 })
                 .collect();
             self.view.shelves[i].sync(cards);
-            let row = crate::Row { kind: r.kind as i32, title: r.title.as_str().into(), y: tops[i], cards: self.view.shelves[i].rc() };
-            out.push((key((r.kind as i32, r.title.as_str(), tops[i] as i64, i)), row));
+            let row = crate::Row { kind: r.kind as i32, title: r.title.as_str().into(), y: tops[i], first: lo as i32, cards: self.view.shelves[i].rc() };
+            out.push((key((r.kind as i32, r.title.as_str(), tops[i] as i64, i, lo)), row));
         }
         self.view.rows.sync(out);
         let firsts: Vec<(u64, i32)> = (0..rows.len()).map(|i| (grid.first(i) as u64, grid.first(i) as i32)).collect();
