@@ -8,7 +8,7 @@
 
 use crate::images::Size;
 use crate::nav::{Button, Entry, Page, RowKind, Screen, Tab, NOW_PLAYING};
-use crate::{Card, Encore, EncoreWindow};
+use crate::{BrowseView, Card, Encore, EncoreWindow, Layout, PageView, SetupView, StatusView, TrackView};
 use slint::{ComponentHandle, Global, Model, ModelRc, Rgb8Pixel, SharedPixelBuffer, VecModel};
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
@@ -90,12 +90,14 @@ impl View {
             up_next: List::new(),
             qr_url: String::new(),
         };
-        ui.set_rows(v.rows.rc());
-        ui.set_firsts(v.firsts.rc());
-        ui.set_settings(v.settings.rc());
-        ui.set_page_tracks(v.page_tracks.rc());
-        ui.set_page_buttons(v.page_buttons.rc());
-        ui.set_up_next(v.up_next.rc());
+        let browse = BrowseView::get(ui);
+        browse.set_rows(v.rows.rc());
+        browse.set_firsts(v.firsts.rc());
+        browse.set_settings(v.settings.rc());
+        let page = PageView::get(ui);
+        page.set_tracks(v.page_tracks.rc());
+        page.set_buttons(v.page_buttons.rc());
+        TrackView::get(ui).set_up_next(v.up_next.rc());
         v
     }
 }
@@ -108,30 +110,32 @@ impl Encore {
         let place = self.screen();
         let ui = self.ui.clone_strong();
         ui.set_place(place as i32);
-        ui.set_device_name(self.player.device_name.as_str().into());
-        ui.set_url(self.account.url.as_str().into());
-        ui.set_setup_focus(0);
+        let setup = SetupView::get(&ui);
+        setup.set_device_name(self.player.device_name.as_str().into());
+        setup.set_url(self.account.url.as_str().into());
         self.draw_track();
         if matches!(place, Screen::Setup | Screen::Account) && self.view.qr_url != self.account.url {
             self.view.qr_url = self.account.url.clone();
             if let Some(img) = qr_image(&self.account.url) {
-                ui.set_qr(img);
+                setup.set_qr(img);
             }
         }
         match place {
             Screen::Status => {
                 let (title, text, busy, action) = status_words(&self.player.status);
-                ui.set_status_title(title.into());
-                ui.set_status_text(text.as_str().into());
-                ui.set_busy(busy);
-                ui.set_action(action.into());
+                let status = StatusView::get(&ui);
+                status.set_title(title.into());
+                status.set_text(text.as_str().into());
+                status.set_busy(busy);
+                status.set_action(action.into());
             }
             Screen::Browse => self.draw_browse(),
             Screen::Detail => self.draw_detail(),
             Screen::NowPlaying => {
                 if let Some(Page::NowPlaying { row, col }) = self.nav.pages.last() {
-                    ui.set_np_row(*row as i32);
-                    ui.set_np_focus(*col as i32);
+                    let track = TrackView::get(&ui);
+                    track.set_row(*row as i32);
+                    track.set_focus(*col as i32);
                 }
             }
             Screen::Queue => self.draw_queue(),
@@ -176,11 +180,11 @@ impl Encore {
         } else {
             "Finish later"
         };
-        let ui = &self.ui;
-        ui.set_setup_steps(ModelRc::new(VecModel::from(rows)));
-        ui.set_setup_stage(stage);
-        ui.set_setup_button(button.into());
-        ui.set_setup_button_icon(if need_key {
+        let setup = SetupView::get(&self.ui);
+        setup.set_steps(ModelRc::new(VecModel::from(rows)));
+        setup.set_stage(stage);
+        setup.set_button(button.into());
+        setup.set_button_icon(if need_key {
             0
         } else if current.is_none() {
             2
@@ -230,15 +234,16 @@ impl Encore {
 
     fn draw_browse(&mut self) {
         let ui = self.ui.clone_strong();
-        ui.set_tab(self.nav.tab as i32);
-        ui.set_on_bar(self.nav.on_bar);
-        ui.set_bar_focus(self.nav.bar_focus.min(if self.player.playback.has_track() { NOW_PLAYING } else { 3 }) as i32);
+        let browse = BrowseView::get(&ui);
+        browse.set_tab(self.nav.tab as i32);
+        browse.set_on_bar(self.nav.on_bar);
+        browse.set_bar_focus(self.nav.bar_focus.min(if self.player.playback.has_track() { NOW_PLAYING } else { 3 }) as i32);
         if self.nav.tab == Tab::Settings {
-            ui.set_row_focus(self.nav.settings_focus as i32);
-            ui.set_scroll(0.0);
+            browse.set_row_focus(self.nav.settings_focus as i32);
+            browse.set_scroll(0.0);
             let rows: Vec<_> = self.setting_rows().into_iter().map(|r| (key((r.label.as_str(), r.value.as_str(), r.tone)), r)).collect();
             self.view.settings.sync(rows);
-            ui.set_about(self.about().into());
+            browse.set_about(self.about().into());
             return;
         }
         let rows = self.rows(self.nav.tab);
@@ -249,11 +254,18 @@ impl Encore {
         }
         let focus_row = if self.nav.on_bar { 0 } else { grid.row };
         // Each row's place, top to bottom.
+        let layout = Layout::get(&ui);
+        let step = |kind: RowKind| match kind {
+            RowKind::Shelf => layout.get_shelf(),
+            RowKind::Field => layout.get_field(),
+            RowKind::Words => layout.get_words(),
+            RowKind::Card => layout.get_card(),
+        };
         let mut y = 0.0;
         let mut tops = Vec::with_capacity(rows.len());
         for r in &rows {
             tops.push(y);
-            y += r.height();
+            y += step(r.kind);
         }
         let mut out = Vec::with_capacity(rows.len());
         while self.view.shelves.len() < rows.len() {
@@ -284,16 +296,16 @@ impl Encore {
         self.view.rows.sync(out);
         let firsts: Vec<(u64, i32)> = (0..rows.len()).map(|i| (grid.first(i) as u64, grid.first(i) as i32)).collect();
         self.view.firsts.sync(firsts);
-        ui.set_row_focus(grid.row as i32);
-        ui.set_col_focus(grid.col(grid.row) as i32);
+        browse.set_row_focus(grid.row as i32);
+        browse.set_col_focus(grid.col(grid.row) as i32);
         // The focused row scrolls up under where the bar was.
         // Rows that fit under the bar stay put; past the screen's foot, the
         // focused row rises to the top and the bar slides away.
         let top = tops.get(grid.row).copied().unwrap_or(0.0);
-        let fits = top + rows.get(grid.row).map(|r| r.height()).unwrap_or(0.0) + 150.0 <= 1060.0;
-        let scroll = if self.nav.on_bar || fits { 0.0 } else { top + 90.0 };
-        ui.set_scroll(scroll.max(0.0));
-        ui.set_rows_note(self.rows_note(self.nav.tab).into());
+        let fits = top + rows.get(grid.row).map(|r| step(r.kind)).unwrap_or(0.0) + layout.get_rows_top() <= layout.get_rows_foot();
+        let scroll = if self.nav.on_bar || fits { 0.0 } else { top + layout.get_rows_top() - layout.get_scrolled_top() };
+        browse.set_scroll(scroll.max(0.0));
+        browse.set_note(self.rows_note(self.nav.tab).into());
     }
 
     fn about(&self) -> String {
@@ -308,8 +320,9 @@ impl Encore {
     }
 
     fn draw_detail(&mut self) {
-        let Some(Page::Detail(d)) = self.nav.pages.last().cloned() else { return };
         let ui = self.ui.clone_strong();
+        let page = PageView::get(&ui);
+        let Some(Page::Detail(d)) = self.nav.pages.last().cloned() else { return };
         let header = d.header().clone();
         let big = d.data.as_ref().map(|x| x.image_url.clone()).filter(|u| !u.is_empty()).unwrap_or_else(|| header.image_url.clone());
         let art = self.picture(&big, Size::Art);
@@ -321,18 +334,18 @@ impl Encore {
         if let Some(a) = &art {
             card.picture = a.image.clone();
         }
-        ui.set_page_card(card);
-        ui.set_page_kind(header.kind.label().to_uppercase().into());
-        ui.set_page_meta(d.data.as_ref().map(|x| x.meta.as_str()).unwrap_or("").into());
-        ui.set_page_text(d.data.as_ref().map(|x| x.description.as_str()).unwrap_or("").into());
-        ui.set_page_has_backdrop(art.as_ref().is_some_and(|a| a.backdrop.is_some()));
+        page.set_card(card);
+        page.set_kind(header.kind.label().to_uppercase().into());
+        page.set_meta(d.data.as_ref().map(|x| x.meta.as_str()).unwrap_or("").into());
+        page.set_text(d.data.as_ref().map(|x| x.description.as_str()).unwrap_or("").into());
+        page.set_has_backdrop(art.as_ref().is_some_and(|a| a.backdrop.is_some()));
         if let Some(a) = &art {
             if let Some(b) = &a.backdrop {
-                ui.set_page_backdrop(b.clone());
+                page.set_backdrop(b.clone());
             }
-            ui.set_page_tint(a.tint);
+            page.set_tint(a.tint);
         } else {
-            ui.set_page_tint(kind_color(header.kind).darker(0.5));
+            page.set_tint(kind_color(header.kind).darker(0.5));
         }
         let empty = d.data.as_ref().is_some_and(|x| x.tracks.is_empty() && x.albums.is_empty());
         let note = match header.kind {
@@ -341,12 +354,12 @@ impl Encore {
             Kind::Album | Kind::Show | Kind::Collection | Kind::Artist if empty => "Nothing here yet.",
             _ => "",
         };
-        ui.set_page_note(note.into());
-        ui.set_page_on_list(d.on_list);
-        ui.set_page_focus(d.focus as i32);
+        page.set_note(note.into());
+        page.set_on_list(d.on_list);
+        page.set_focus(d.focus as i32);
         let numbered = header.kind == Kind::Album || (header.kind == Kind::Track && d.data.as_ref().is_some_and(|x| !x.context_uri.is_empty()));
-        ui.set_page_numbered(numbered);
-        ui.set_page_albums_at(d.albums_at().map(|a| a as i32).unwrap_or(-1));
+        page.set_numbered(numbered);
+        page.set_albums_at(d.albums_at().map(|a| a as i32).unwrap_or(-1));
 
         let saved = self.music.is_saved(&header.uri);
         let icons = crate::Icons::get(&self.ui);
@@ -387,7 +400,7 @@ impl Encore {
                 (key((i, card_key(&c))), c)
             })
             .collect();
-        ui.set_page_first(first as i32);
+        page.set_first(first as i32);
         self.view.page_tracks.sync(rows);
     }
 
@@ -396,7 +409,7 @@ impl Encore {
             Some(Page::Queue { focus }) => *focus,
             _ => 0,
         };
-        self.ui.set_queue_focus(focus as i32);
+        TrackView::get(&self.ui).set_queue_focus(focus as i32);
         let items: Vec<Item> = self.player.playback.upcoming.iter().filter_map(|q| Item::from_entity(&q.item)).collect();
         let rows: Vec<(u64, Card)> = items
             .iter()
@@ -412,14 +425,15 @@ impl Encore {
 
     /// What plays: the bar's pill, Now Playing, Up Next.
     fn draw_track(&mut self) {
+        let ui = self.ui.clone_strong();
+        let track = TrackView::get(&ui);
         let p = &self.player.playback;
         let item = p.item.clone().unwrap_or_default();
-        let ui = self.ui.clone_strong();
-        ui.set_has_track(p.has_track());
-        ui.set_track_title(item.name().into());
-        ui.set_by(item.by().as_str().into());
-        ui.set_album(item.parent().map(|a| a.name().to_string()).unwrap_or_default().as_str().into());
-        ui.set_from(
+        track.set_has_track(p.has_track());
+        track.set_title(item.name().into());
+        track.set_by(item.by().as_str().into());
+        track.set_album(item.parent().map(|a| a.name().to_string()).unwrap_or_default().as_str().into());
+        track.set_from(
             p.context
                 .as_ref()
                 .map(|c| c.name())
@@ -429,36 +443,36 @@ impl Encore {
                 .as_str()
                 .into(),
         );
-        ui.set_explicit(item.explicit());
-        ui.set_playing(p.playing());
-        ui.set_shuffle(p.shuffle);
-        ui.set_repeat(match Repeat::parse(&p.repeat) {
+        track.set_explicit(item.explicit());
+        track.set_playing(p.playing());
+        track.set_shuffle(p.shuffle);
+        track.set_repeat(match Repeat::parse(&p.repeat) {
             Repeat::Off => 0,
             Repeat::Context => 1,
             Repeat::Track => 2,
         });
         let uri = item.uri.clone();
-        ui.set_can_like(self.account.signed_in() && uri.starts_with("spotify:track:"));
-        ui.set_liked(self.music.is_saved(&uri));
+        track.set_can_like(self.account.signed_in() && uri.starts_with("spotify:track:"));
+        track.set_liked(self.music.is_saved(&uri));
         let url = item.cover("large").unwrap_or_default().to_string();
         let big = matches!(self.screen(), Screen::NowPlaying | Screen::Queue);
         let art = if big { self.picture(&url, Size::Art) } else { self.picture(&url, Size::Tile) };
         // Small, the pill uses whichever it has.
         let art = art.or_else(|| self.images.get(&url, Size::Art).cloned());
-        ui.set_has_cover(art.is_some());
-        ui.set_has_backdrop(art.as_ref().is_some_and(|a| a.backdrop.is_some()));
+        track.set_has_cover(art.is_some());
+        track.set_has_backdrop(art.as_ref().is_some_and(|a| a.backdrop.is_some()));
         if let Some(a) = art {
-            ui.set_cover(a.image);
-            ui.set_tint(a.tint);
+            track.set_cover(a.image);
+            track.set_tint(a.tint);
             if let Some(b) = a.backdrop {
-                ui.set_backdrop(b);
+                track.set_backdrop(b);
             }
         }
         let warning = match &self.player.status {
             Status::Running { days_left: Some(d), .. } if *d <= manager::WARN_DAYS => crate::player::expiry_text(*d),
             _ => String::new(),
         };
-        ui.set_warning(warning.into());
+        track.set_warning(warning.into());
         self.draw_position();
     }
 
@@ -466,14 +480,15 @@ impl Encore {
         if !matches!(self.screen(), Screen::NowPlaying) {
             return;
         }
+        let track = TrackView::get(&self.ui);
         let dur = self.player.playback.item.as_ref().and_then(|i| i.duration_ms()).unwrap_or(0) as f64;
         let mut at = self.player.playback.position.at(self.now());
         if dur > 0.0 {
             at = at.min(dur);
         }
-        self.ui.set_elapsed(clock(at).into());
-        self.ui.set_remaining(if dur > 0.0 { format!("-{}", clock(dur - at)).into() } else { "".into() });
-        self.ui.set_progress(if dur > 0.0 { (at / dur) as f32 } else { 0.0 });
+        track.set_elapsed(clock(at).into());
+        track.set_remaining(if dur > 0.0 { format!("-{}", clock(dur - at)).into() } else { "".into() });
+        track.set_progress(if dur > 0.0 { (at / dur) as f32 } else { 0.0 });
     }
 }
 

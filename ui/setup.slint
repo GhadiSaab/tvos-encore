@@ -1,0 +1,258 @@
+// Setting up: the steps on the left, ticked off as the phone sends each;
+// on the right, the code while the phone has steps left, then picking the
+// TV, then all set.
+
+import { Theme, Icons } from "@tvos/theme.slint";
+import { Icon, ListRow } from "@tvos/components.slint";
+import { SetupView, Ui } from "types.slint";
+import { Heading, QrPanel } from "pieces.slint";
+
+export component SetupScreen inherits Rectangle {
+    Rectangle {
+        x: 96px;
+        y: 96px;
+        width: 64px;
+        height: 64px;
+        border-radius: 16px;
+        background: #1DB954;
+        Icon {
+            x: 14px;
+            y: 14px;
+            data: Icons.music;
+            size: 36px;
+            color: white;
+        }
+    }
+    Heading {
+        x: 96px;
+        y: 186px;
+        width: 1060px;
+        text: SetupView.stage == 2 ? "You're all set" : "Spotify on this TV";
+        font-size: 64px;
+    }
+    Text {
+        x: 96px;
+        y: 272px;
+        width: 1000px;
+        text: SetupView.stage == 2
+            ? "Anyone at home can pick “" + SetupView.device-name + "” in Spotify, or play from here."
+            : SetupView.stage == 1 ? "One last step, in Spotify on your phone."
+            : SetupView.url != "" ? "Scan the code and follow the steps on your phone. Each one ticks off here as it reaches the TV."
+            : "Type your Soloist key with the remote; the rest follows here.";
+        color: Theme.text-2;
+        font-size: 26px;
+        wrap: word-wrap;
+    }
+    for step[i] in SetupView.steps: Rectangle {
+        x: 80px;
+        y: 350px + i * 84px;
+        width: 1040px;
+        height: 76px;
+        border-radius: 20px;
+        background: step.state == 1 ? Theme.surface-2 : transparent;
+        // The number, or a tick.
+        Rectangle {
+            x: 16px;
+            y: (parent.height - self.height) / 2;
+            width: 44px;
+            height: 44px;
+            border-radius: 22px;
+            background: step.state == 2 ? #1DB954 : step.state == 1 ? Theme.text : transparent;
+            border-width: step.state == 0 ? 2px : 0px;
+            border-color: Theme.line;
+            if step.state == 2: Icon {
+                x: 10px;
+                y: 10px;
+                data: Icons.check;
+                size: 24px;
+                color: white;
+            }
+            if step.state != 2: Text {
+                width: parent.width;
+                height: parent.height;
+                text: i + 1;
+                color: step.state == 1 ? Theme.ground : Theme.text-3;
+                font-size: 22px;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+        Text {
+            x: 80px;
+            y: 9px;
+            width: parent.width - 100px;
+            text: step.title;
+            color: step.state == 0 ? Theme.text-3 : Theme.text;
+            font-size: 26px;
+            font-weight: step.state == 1 ? 700 : 500;
+            overflow: elide;
+        }
+        Text {
+            x: 80px;
+            y: 42px;
+            width: parent.width - 100px;
+            text: step.detail;
+            color: step.state == 2 ? Ui.green : Theme.text-3;
+            font-size: 20px;
+            overflow: elide;
+        }
+    }
+    ListRow {
+        x: 96px;
+        y: 700px;
+        width: 720px;
+        label: SetupView.button;
+        icon: SetupView.button-icon == 0 ? Icons.keyboard : SetupView.button-icon == 2 ? Icons.play : Icons.chevron-right;
+        focused: true;
+    }
+
+    // The code, while the phone has steps left.
+    if SetupView.stage == 0 && SetupView.url != "": QrPanel {
+        x: 1264px;
+        y: 200px;
+        qr: SetupView.qr;
+    }
+    if SetupView.stage == 0 && SetupView.url != "": Text {
+        x: 1264px;
+        y: 750px;
+        width: 520px;
+        text: "Wi-Fi or mobile data: any network works";
+        color: Theme.text-3;
+        font-size: 22px;
+        horizontal-alignment: center;
+    }
+    // No address for a phone: the screen's other half is a soft glow.
+    if SetupView.stage == 0 && SetupView.url == "": Rectangle {
+        x: 1224px;
+        y: 180px;
+        width: 600px;
+        height: 600px;
+        border-radius: 300px;
+        background: @radial-gradient(circle, #1DB95448 0%, #1DB95400 70%);
+        Icon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            data: Icons.music;
+            size: 200px;
+            color: #1DB954;
+        }
+    }
+    // The phone's part is done: pick the TV in Spotify, as its device
+    // list shows it.
+    if SetupView.stage == 1: Rectangle {
+        x: 1224px;
+        y: 200px;
+        width: 600px;
+        height: 520px;
+        border-radius: Theme.radius-panel;
+        background: Theme.surface-1;
+        border-width: 1px;
+        border-color: Theme.line;
+        Text {
+            x: 48px;
+            y: 44px;
+            text: "In Spotify, tap the devices icon";
+            color: Theme.text-2;
+            font-size: 24px;
+        }
+        Rectangle {
+            x: 48px;
+            y: 110px;
+            width: parent.width - 96px;
+            height: 1px;
+            background: Theme.line;
+        }
+        Text {
+            x: 48px;
+            y: 140px;
+            text: "Select a device";
+            color: Theme.text-3;
+            font-size: 20px;
+            font-weight: 600;
+        }
+        // The TV, as the phone lists it.
+        Rectangle {
+            x: 32px;
+            y: 186px;
+            width: parent.width - 64px;
+            height: 104px;
+            border-radius: 20px;
+            background: #1DB95426;
+            border-width: 2px;
+            border-color: #1DB954;
+            Rectangle {
+                x: 24px;
+                y: (parent.height - self.height) / 2;
+                width: 56px;
+                height: 56px;
+                border-radius: 14px;
+                background: #1DB954;
+                Icon {
+                    x: 12px;
+                    y: 12px;
+                    data: Icons.tv;
+                    size: 32px;
+                    color: white;
+                }
+            }
+            Text {
+                x: 104px;
+                y: 22px;
+                width: parent.width - 128px;
+                text: SetupView.device-name;
+                color: Theme.text;
+                font-size: 30px;
+                font-weight: 700;
+                overflow: elide;
+            }
+            Text {
+                x: 104px;
+                y: 60px;
+                text: "Spotify Connect";
+                color: Ui.green;
+                font-size: 20px;
+            }
+        }
+        Text {
+            x: 48px;
+            y: 330px;
+            width: parent.width - 96px;
+            text: "Choose it once. The TV keeps it, and from then on everything starts from the remote.";
+            color: Theme.text-2;
+            font-size: 24px;
+            wrap: word-wrap;
+        }
+        Text {
+            x: 48px;
+            y: 440px;
+            text: "Waiting for your phone…";
+            color: Theme.text-3;
+            font-size: 22px;
+        }
+    }
+    // All set.
+    if SetupView.stage == 2: Rectangle {
+        x: 1224px;
+        y: 180px;
+        width: 600px;
+        height: 600px;
+        border-radius: 300px;
+        background: @radial-gradient(circle, #1DB95448 0%, #1DB95400 70%);
+        Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: 200px;
+            height: 200px;
+            border-radius: 100px;
+            background: #1DB954;
+            Icon {
+                x: 50px;
+                y: 50px;
+                data: Icons.check;
+                size: 100px;
+                color: white;
+            }
+        }
+    }
+}

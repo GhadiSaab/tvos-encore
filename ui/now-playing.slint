@@ -1,0 +1,300 @@
+// Now Playing: the cover over its blurred copy, what plays, where it is
+// (Up to the bar: Left and Right seek) and the controls.
+
+import { Theme, Icons } from "@tvos/theme.slint";
+import { Icon, ListRow } from "@tvos/components.slint";
+import { TrackView, Glyphs } from "types.slint";
+import { Control, Backdrop, Heading, TrackRow } from "pieces.slint";
+
+export component NowPlayingScreen inherits Rectangle {
+    Backdrop {
+        width: 100%;
+        height: 100%;
+        has-picture: TrackView.has-backdrop;
+        picture: TrackView.backdrop;
+        tint: TrackView.tint;
+    }
+    Rectangle {
+        x: 150px;
+        y: 170px;
+        width: 640px;
+        height: 640px;
+        border-radius: 18px;
+        background: Theme.surface-2;
+        drop-shadow-offset-y: 30px;
+        drop-shadow-blur: 80px;
+        drop-shadow-color: #000000C0;
+        clip: true;
+        if TrackView.has-cover: Image {
+            width: 100%;
+            height: 100%;
+            source: TrackView.cover;
+            image-fit: ImageFit.cover;
+        }
+        if !TrackView.has-cover: Icon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            data: Icons.music;
+            size: 160px;
+            color: Theme.text-3;
+        }
+    }
+    VerticalLayout {
+        x: 880px;
+        y: 170px;
+        width: 890px;
+        height: 400px;
+        spacing: 12px;
+        alignment: end;
+        Text {
+            text: TrackView.from;
+            color: Theme.text-2;
+            font-size: 22px;
+            font-weight: 700;
+            letter-spacing: 1.5px;
+            overflow: elide;
+        }
+        Heading {
+            text: TrackView.title;
+            font-size: TrackView.title.character-count > 26 ? 56px : 72px;
+            max-height: 180px;
+            overflow: elide;
+        }
+        HorizontalLayout {
+            spacing: 12px;
+            alignment: start;
+            if TrackView.explicit: Rectangle {
+                y: 10px;
+                width: 28px;
+                height: 28px;
+                border-radius: 6px;
+                background: Theme.text-2;
+                Text {
+                    text: "E";
+                    color: Theme.ground;
+                    font-size: 18px;
+                    font-weight: 800;
+                }
+            }
+            Text {
+                text: TrackView.by;
+                color: Theme.text;
+                font-size: 36px;
+                font-weight: 500;
+                overflow: elide;
+            }
+        }
+        Text {
+            text: TrackView.album;
+            color: Theme.text-2;
+            font-size: 28px;
+            overflow: elide;
+        }
+    }
+    // Where it is: Up to here, then Left and Right seek.
+    seek := Rectangle {
+        property <bool> f: TrackView.row == 0;
+        x: 880px;
+        y: 618px;
+        width: 890px;
+        height: 50px;
+        Rectangle {
+            y: (parent.height - self.height) / 2;
+            height: seek.f ? 14px : 8px;
+            border-radius: self.height / 2;
+            background: #FFFFFF40;
+            animate height { duration: Theme.focus-move; easing: Theme.ease; }
+            Rectangle {
+                x: 0;
+                width: parent.width * clamp(TrackView.progress, 0, 1);
+                height: parent.height;
+                border-radius: parent.border-radius;
+                background: Theme.text;
+            }
+        }
+        if seek.f: Rectangle {
+            x: seek.width * clamp(TrackView.progress, 0, 1) - 14px;
+            y: (seek.height - 28px) / 2;
+            width: 28px;
+            height: 28px;
+            border-radius: 14px;
+            background: Theme.text;
+            drop-shadow-blur: 12px;
+            drop-shadow-color: #00000080;
+        }
+    }
+    Text {
+        x: 880px;
+        y: 672px;
+        text: TrackView.elapsed;
+        color: Theme.text-2;
+        font-size: 22px;
+    }
+    Text {
+        x: 880px + 890px - self.width;
+        y: 672px;
+        text: TrackView.remaining;
+        color: Theme.text-2;
+        font-size: 22px;
+    }
+    HorizontalLayout {
+        x: 880px;
+        y: 740px;
+        width: 890px;
+        alignment: space-between;
+        Control {
+            y: 10px;
+            icon: Glyphs.shuffle;
+            toggle: true;
+            on: TrackView.shuffle;
+            focused: TrackView.row == 1 && TrackView.focus == 0;
+        }
+        Control {
+            y: 10px;
+            icon: Glyphs.prev;
+            filled: true;
+            focused: TrackView.row == 1 && TrackView.focus == 1;
+        }
+        Control {
+            size: 104px;
+            icon: TrackView.playing ? Icons.pause : Icons.play;
+            filled: true;
+            focused: TrackView.row == 1 && TrackView.focus == 2;
+        }
+        Control {
+            y: 10px;
+            icon: Glyphs.next;
+            filled: true;
+            focused: TrackView.row == 1 && TrackView.focus == 3;
+        }
+        Control {
+            y: 10px;
+            icon: Glyphs.repeat;
+            toggle: true;
+            on: TrackView.repeat > 0;
+            badge: TrackView.repeat == 2 ? "1" : "";
+            focused: TrackView.row == 1 && TrackView.focus == 4;
+        }
+        Control {
+            y: 10px;
+            icon: Glyphs.heart;
+            filled: TrackView.liked;
+            toggle: !TrackView.can-like;
+            on: false;
+            focused: TrackView.row == 1 && TrackView.focus == 5;
+        }
+        Control {
+            y: 10px;
+            icon: Glyphs.queue;
+            focused: TrackView.row == 1 && TrackView.focus == 6;
+        }
+    }
+    if TrackView.warning != "": HorizontalLayout {
+        x: 150px;
+        y: 960px;
+        spacing: 14px;
+        Icon {
+            data: Icons.alert;
+            color: Theme.warning;
+        }
+        Text {
+            text: TrackView.warning;
+            color: Theme.warning;
+            font-size: 24px;
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component QueueScreen inherits Rectangle {
+    Backdrop {
+        width: 100%;
+        height: 100%;
+        has-picture: TrackView.has-backdrop;
+        picture: TrackView.backdrop;
+        tint: TrackView.tint;
+    }
+    Text {
+        x: 96px;
+        y: 90px;
+        text: "Up Next";
+        color: Theme.text;
+        font-size: 56px;
+        font-weight: 700;
+    }
+    Text {
+        x: 96px;
+        y: 168px;
+        text: TrackView.from != "" ? TrackView.from : "FROM THE QUEUE";
+        color: Theme.text-2;
+        font-size: 22px;
+        font-weight: 700;
+        letter-spacing: 1.5px;
+    }
+    // What plays now, on the left.
+    Rectangle {
+        x: 96px;
+        y: 240px;
+        width: 520px;
+        height: 520px;
+        border-radius: 16px;
+        background: Theme.surface-2;
+        drop-shadow-offset-y: 24px;
+        drop-shadow-blur: 60px;
+        drop-shadow-color: #000000B0;
+        clip: true;
+        if TrackView.has-cover: Image {
+            width: 100%;
+            height: 100%;
+            source: TrackView.cover;
+            image-fit: ImageFit.cover;
+        }
+    }
+    Text {
+        x: 96px;
+        y: 790px;
+        width: 520px;
+        text: TrackView.title;
+        color: Theme.text;
+        font-size: 32px;
+        font-weight: 700;
+        overflow: elide;
+    }
+    Text {
+        x: 96px;
+        y: 836px;
+        width: 520px;
+        text: TrackView.by;
+        color: Theme.text-2;
+        font-size: 24px;
+        overflow: elide;
+    }
+    Rectangle {
+        x: 700px;
+        y: 230px;
+        width: 1144px;
+        height: 800px;
+        clip: true;
+        Rectangle {
+            property <length> s: max(0, TrackView.queue-focus - 5) * 80px;
+            animate s { duration: Theme.row-scroll; easing: Theme.ease; }
+            y: 0px - self.s;
+            for t[i] in TrackView.up-next: TrackRow {
+                x: 0;
+                y: i * 80px;
+                width: 1124px;
+                card: t;
+                focused: TrackView.queue-focus == i;
+            }
+        }
+    }
+    if TrackView.up-next.length == 0: Text {
+        x: 720px;
+        y: 250px;
+        width: 1000px;
+        text: "Nothing is queued. Play an album or a playlist, or add songs with Add to Up Next.";
+        color: Theme.text-2;
+        font-size: 28px;
+        wrap: word-wrap;
+    }
+}

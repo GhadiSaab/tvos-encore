@@ -1,0 +1,45 @@
+// Soloist's state when it isn't playing: getting it, starting it, or
+// why it can't, with what to do.
+
+import { Theme, Icons } from "@tvos/theme.slint";
+import { Icon, ListRow } from "@tvos/components.slint";
+import { StatusView } from "types.slint";
+import { Heading, Body } from "pieces.slint";
+
+export component StatusScreen inherits Rectangle {
+    Heading {
+        x: 96px;
+        y: 360px;
+        width: 1300px;
+        text: StatusView.title;
+    }
+    Body {
+        x: 96px;
+        y: 460px;
+        width: 1100px;
+        text: StatusView.text;
+    }
+    if StatusView.busy: Rectangle {
+        x: 96px;
+        y: 600px;
+        width: 480px;
+        height: 8px;
+        border-radius: 4px;
+        background: Theme.surface-3;
+        Rectangle {
+            x: 0;
+            width: parent.width * 0.35;
+            height: parent.height;
+            border-radius: 4px;
+            background: Theme.text;
+        }
+    }
+    if StatusView.action != "": ListRow {
+        x: 96px;
+        y: 620px;
+        width: 640px;
+        label: StatusView.action;
+        icon: Icons.restart;
+        focused: true;
+    }
+}

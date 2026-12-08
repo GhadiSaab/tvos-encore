@@ -1,0 +1,169 @@
+// What Encore hands the screens: the structs its models hold, and one
+// global per screen. A global keeps each property apart, so a key press
+// that moves a focus re-evaluates only what reads that focus.
+
+import { Theme } from "@tvos/theme.slint";
+import { SettingRow } from "@tvos/types.slint";
+
+// A tile, a list row or a chip: one piece of music.
+export struct Card {
+    title: string,
+    subtitle: string,
+    // 0 square, 1 round (an artist), 2 a word (a recent search),
+    // 3 a call to act (sign in), 4 a placeholder while loading.
+    kind: int,
+    mono: string,
+    color: color,
+    has-picture: bool,
+    picture: image,
+    // What plays now: a little green waveform.
+    playing: bool,
+    explicit: bool,
+    // In a list: its number on an album, its length.
+    number: string,
+    duration: string,
+}
+
+// A row of the browse page. `y` is where it starts, from the first.
+export struct Row {
+    // 0 a shelf of tiles, 1 the search field, 2 words (recent searches),
+    // 3 one wide card.
+    kind: int,
+    title: string,
+    y: length,
+    // A shelf's index of `cards`' first tile: only the tiles near what
+    // shows are in it.
+    first: int,
+    cards: [Card],
+}
+
+// One step of setting up. state: 0 to come, 1 now, 2 done.
+export struct SetupRow {
+    title: string,
+    detail: string,
+    state: int,
+}
+
+export struct Button {
+    label: string,
+    icon: string,
+    filled: bool,
+}
+
+// Where the browse rows go: Encore lays the rows out with these (each
+// kind's step down the page) and scrolls by them.
+export global Layout {
+    out property <length> shelf: 500px;
+    out property <length> field: 120px;
+    out property <length> words: 150px;
+    out property <length> card: 230px;
+    // The first row's top, under the tab bar.
+    out property <length> rows-top: 150px;
+    // A focused row ending below this scrolls up.
+    out property <length> rows-foot: 1060px;
+    // Scrolled, the focused row's top sits this far below the screen's.
+    out property <length> scrolled-top: 60px;
+}
+
+// Setting up, and signing in later: the phone's page.
+export global SetupView {
+    in property <string> device-name;
+    in property <image> qr;
+    in property <string> url;
+    in property <[SetupRow]> steps;
+    in property <int> stage; // 0 the code, 1 pick the TV, 2 all set
+    in property <string> button;
+    in property <int> button-icon; // 0 keyboard, 1 later, 2 play
+}
+
+// Soloist's state, when it isn't playing.
+export global StatusView {
+    in property <string> title;
+    in property <string> text;
+    in property <bool> busy;
+    in property <string> action;
+}
+
+// Browse: the tab bar and the rows under it.
+export global BrowseView {
+    in property <int> tab; // 0 Home, 1 Search, 2 Library, 3 Settings
+    in property <bool> on-bar;
+    in property <int> bar-focus; // the tabs, then 4 what plays
+    in property <[Row]> rows;
+    in property <[int]> firsts; // each row's first visible tile
+    in property <int> row-focus;
+    in property <int> col-focus;
+    in property <length> scroll;
+    in property <string> note; // under the rows: nothing found, offline
+    in property <[SettingRow]> settings;
+    in property <string> about;
+}
+
+
+// What plays: the bar's pill, Now Playing, Up Next.
+export global TrackView {
+    in property <bool> has-track;
+    in property <bool> has-cover;
+    in property <image> cover;
+    in property <bool> has-backdrop;
+    in property <image> backdrop;
+    in property <color> tint: #1E2228;
+    in property <string> title;
+    in property <string> by;
+    in property <string> album;
+    in property <string> from;
+    in property <bool> explicit;
+    in property <bool> playing;
+    in property <float> progress;
+    in property <string> elapsed;
+    in property <string> remaining;
+    in property <bool> shuffle;
+    in property <int> repeat; // 0 off, 1 the context, 2 the track
+    in property <bool> liked;
+    in property <bool> can-like;
+    in property <int> row; // Now Playing: 0 the bar (seeking), 1 the controls
+    in property <int> focus; // the control focused
+    in property <string> warning;
+    in property <[Card]> up-next;
+    in property <int> queue-focus;
+}
+
+// A page: an album, a playlist, an artist, a show, a song.
+export global PageView {
+    in property <Card> card;
+    in property <string> kind;
+    in property <string> meta;
+    in property <string> text;
+    in property <[Button]> buttons;
+    in property <[Card]> tracks;
+    in property <int> albums-at: -1; // where an artist's albums start
+    in property <bool> numbered;
+    in property <bool> on-list;
+    in property <int> focus;
+    // The list's index of `tracks`' first row: only the rows near the
+    // focus are in the model, so a long list costs what a short one does.
+    in property <int> first;
+    in property <bool> has-backdrop;
+    in property <image> backdrop;
+    in property <color> tint: #1E2228;
+    // Where the list would be: loading, or why there is none.
+    in property <string> note;
+}
+
+export global Glyphs {
+    out property <string> prev: "M19 20L9 12l10-8zM5 19V5";
+    out property <string> next: "M5 4l10 8-10 8zM19 5v14";
+    out property <string> shuffle: "M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5";
+    out property <string> repeat: "M17 1l4 4-4 4M3 11V9a4 4 0 0 1 4-4h14M7 23l-4-4 4-4M21 13v2a4 4 0 0 1-4 4H3";
+    out property <string> heart: "M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 0 0 0-7.8z";
+    out property <string> queue: "M3 6h13M3 12h13M3 18h9M19 14v7M16 18h6";
+    out property <string> person: "M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M8 7a4 4 0 1 0 8 0a4 4 0 1 0-8 0";
+    out property <string> album: "M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0M9 12a3 3 0 1 0 6 0a3 3 0 1 0 -6 0";
+    out property <string> follow: "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M5 7a4 4 0 1 0 8 0a4 4 0 1 0-8 0M19 8v6M16 11h6";
+    out property <string> spotify: "M5 9c4.5-1.4 9.5-1 13.5 1.2M6 12.6c3.8-1.1 7.8-.8 11 1M7 16c3-.8 6-.6 8.5.8";
+}
+
+export global Ui {
+    out property <color> green: #1ED760;
+    out property <string> font: Theme.ui-font;
+}

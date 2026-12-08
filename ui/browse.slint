@@ -1,0 +1,276 @@
+// Browse: a tab bar over rows of music (Home, Search, Library) or the
+// settings. The rows scroll under the bar, which slides away; each shelf
+// scrolls to keep its focus a tile in from either edge.
+
+import { Theme, Icons } from "@tvos/theme.slint";
+import { Icon, ListRow } from "@tvos/components.slint";
+import { BrowseView, TrackView, Glyphs, Layout } from "types.slint";
+import { Tile, Chip, TabLabel, NowPlayingPill } from "pieces.slint";
+
+export component BrowseScreen inherits Rectangle {
+    property <bool> bar-shown: BrowseView.on-bar || BrowseView.scroll == 0;
+    property <length> bar-y: self.bar-shown ? 0px : -140px;
+    animate bar-y { duration: Theme.row-scroll; easing: Theme.ease; }
+
+    // The rows.
+    if BrowseView.tab != 3: Rectangle {
+        property <length> top: Layout.rows-top - BrowseView.scroll;
+        animate top { duration: Theme.row-scroll; easing: Theme.ease; }
+        for row[r] in BrowseView.rows: Rectangle {
+            visible: BrowseView.scroll == 0 || r >= BrowseView.row-focus;
+            x: 0;
+            y: parent.top + row.y;
+            width: root.width;
+            height: row.kind == 0 ? 470px : row.kind == 1 ? 110px : row.kind == 2 ? 130px : 200px;
+
+            if row.kind == 0 || row.kind == 2: Text {
+                x: 96px;
+                y: 0;
+                text: row.title;
+                color: Theme.text;
+                font-size: 30px;
+                font-weight: 700;
+            }
+            // A shelf of tiles, scrolled to keep the focus in view.
+            if row.kind == 0: Rectangle {
+                property <length> shift: 0px - BrowseView.firsts[r] * 340px;
+                animate shift { duration: Theme.row-scroll; easing: Theme.ease; }
+                for card[c] in row.cards: Tile {
+                    x: 96px + (row.first + c) * 340px + parent.shift;
+                    y: 70px;
+                    card: card;
+                    focused: !BrowseView.on-bar && BrowseView.row-focus == r && BrowseView.col-focus == row.first + c;
+                }
+            }
+            // The search field: the content's full width, a quiet
+            // outline at rest; focused, it fills white and lifts like
+            // every other focusable thing.
+            if row.kind == 1: field := Rectangle {
+                property <bool> f: !BrowseView.on-bar && BrowseView.row-focus == r;
+                property <bool> typed: row.cards.length > 0;
+                property <length> grow: self.f ? 6px : 0px;
+                animate grow { duration: Theme.focus-move; easing: Theme.ease; }
+                x: 96px - self.grow;
+                y: 14px - self.grow;
+                width: 1728px + 2 * self.grow;
+                height: 76px + 2 * self.grow;
+                border-radius: self.height / 2;
+                background: self.f ? Theme.focus : Theme.surface-1;
+                border-width: self.f ? 0px : 2px;
+                border-color: Theme.line;
+                drop-shadow-offset-y: self.f ? 12px : 0px;
+                drop-shadow-blur: self.f ? 30px : 0px;
+                drop-shadow-color: #00000080;
+                Icon {
+                    x: 32px;
+                    y: (parent.height - self.height) / 2;
+                    data: Icons.search;
+                    size: 28px;
+                    color: parent.f ? Theme.ground : Theme.text-3;
+                }
+                Text {
+                    x: 80px;
+                    y: (parent.height - self.height) / 2;
+                    width: parent.width - 80px - hint.width - 56px;
+                    text: row.title;
+                    color: parent.f ? (parent.typed ? Theme.ground : Theme.on-focus-2) : (parent.typed ? Theme.text : Theme.text-3);
+                    font-size: 28px;
+                    font-weight: parent.typed ? 600 : 400;
+                    overflow: elide;
+                }
+                // What OK does, only while focused.
+                hint := Rectangle {
+                    x: parent.width - self.width - 20px;
+                    y: (parent.height - self.height) / 2;
+                    width: parent.f ? hint-text.preferred-width + 36px : 0px;
+                    height: 44px;
+                    border-radius: 22px;
+                    background: #0B0D1014;
+                    clip: true;
+                    hint-text := Text {
+                        x: 18px;
+                        y: (parent.height - self.height) / 2;
+                        text: field.typed ? "OK to change" : "OK to type";
+                        color: Theme.on-focus-2;
+                        font-size: 20px;
+                        font-weight: 500;
+                    }
+                }
+            }
+            if row.kind == 2: HorizontalLayout {
+                x: 96px;
+                y: 56px;
+                height: 64px;
+                spacing: 20px;
+                alignment: start;
+                for card[c] in row.cards: Chip {
+                    label: card.title;
+                    focused: !BrowseView.on-bar && BrowseView.row-focus == r && BrowseView.col-focus == c;
+                }
+            }
+            // One wide card: sign in, try again.
+            if row.kind == 3: Rectangle {
+                property <bool> f: !BrowseView.on-bar && BrowseView.row-focus == r;
+                property <length> grow: self.f ? 8px : 0px;
+                animate grow { duration: Theme.focus-move; easing: Theme.ease; }
+                x: 96px - self.grow;
+                y: 0px - self.grow;
+                width: 1728px + 2 * self.grow;
+                height: 180px + 2 * self.grow;
+                border-radius: 24px;
+                background: @linear-gradient(110deg, #1DB954 0%, #0E6B33 55%, #0B3F20 100%);
+                drop-shadow-offset-y: self.f ? 20px : 6px;
+                drop-shadow-blur: self.f ? 48px : 14px;
+                drop-shadow-color: #000000A0;
+                border-width: self.f ? 4px : 0px;
+                border-color: Theme.focus;
+                Icon {
+                    x: 56px;
+                    y: (parent.height - self.height) / 2;
+                    data: Glyphs.spotify;
+                    size: 80px;
+                    color: white;
+                }
+                VerticalLayout {
+                    x: 180px;
+                    width: parent.width - 260px;
+                    alignment: center;
+                    spacing: 6px;
+                    Text {
+                        text: row.cards[0].title;
+                        color: white;
+                        font-size: 36px;
+                        font-weight: 700;
+                    }
+                    Text {
+                        text: row.cards[0].subtitle;
+                        color: #FFFFFFCC;
+                        font-size: 24px;
+                        wrap: word-wrap;
+                    }
+                }
+                Icon {
+                    x: parent.width - 80px;
+                    y: (parent.height - self.height) / 2;
+                    data: Icons.chevron-right;
+                    size: 36px;
+                    color: white;
+                }
+            }
+        }
+        if BrowseView.note != "": Text {
+            x: 96px;
+            y: parent.top + (BrowseView.rows.length > 0 ? BrowseView.rows[BrowseView.rows.length - 1].y + (BrowseView.rows[BrowseView.rows.length - 1].kind == 0 ? 480px : 140px) : 40px);
+            width: 1300px;
+            text: BrowseView.note;
+            color: Theme.text-2;
+            font-size: 28px;
+            wrap: word-wrap;
+        }
+    }
+
+    // Settings.
+    if BrowseView.tab == 3: Rectangle {
+        Text {
+            x: 96px;
+            y: 160px;
+            text: "Settings";
+            color: Theme.text;
+            font-size: 56px;
+            font-weight: 700;
+        }
+        VerticalLayout {
+            x: 96px;
+            y: 260px;
+            width: 980px;
+            spacing: 16px;
+            alignment: start;
+            for s[i] in BrowseView.settings: ListRow {
+                label: s.label;
+                value: s.value;
+                description: s.description;
+                icon: s.icon;
+                kind: s.kind;
+                tone: s.tone;
+                focused: !BrowseView.on-bar && BrowseView.row-focus == i;
+            }
+        }
+        Rectangle {
+            x: 1200px;
+            y: 260px;
+            width: 624px;
+            height: about-text.preferred-height + 64px;
+            border-radius: Theme.radius-panel;
+            background: Theme.surface-1;
+            border-width: 2px;
+            border-color: Theme.line;
+            about-text := Text {
+                x: 32px;
+                y: 32px;
+                width: parent.width - 64px;
+                text: BrowseView.about;
+                color: Theme.text-2;
+                font-size: 24px;
+                wrap: word-wrap;
+            }
+        }
+    }
+
+    // The bar, over the rows: it slides away as they scroll.
+    Rectangle {
+        y: parent.bar-y;
+        height: 140px;
+        background: @linear-gradient(180deg, #0B0D10 0%, #0B0D10E6 70%, #0B0D1000 100%);
+        Rectangle {
+            x: 96px;
+            y: 44px;
+            width: 48px;
+            height: 48px;
+            border-radius: 12px;
+            background: #1DB954;
+            Icon {
+                x: 10px;
+                y: 10px;
+                data: Icons.music;
+                size: 28px;
+                color: white;
+            }
+        }
+        HorizontalLayout {
+            x: (root.width - self.preferred-width) / 2;
+            y: 38px;
+            height: 60px;
+            spacing: 8px;
+            TabLabel {
+                label: "Home";
+                current: BrowseView.tab == 0;
+                focused: BrowseView.on-bar && BrowseView.bar-focus == 0;
+            }
+            TabLabel {
+                label: "Search";
+                current: BrowseView.tab == 1;
+                focused: BrowseView.on-bar && BrowseView.bar-focus == 1;
+            }
+            TabLabel {
+                label: "Library";
+                current: BrowseView.tab == 2;
+                focused: BrowseView.on-bar && BrowseView.bar-focus == 2;
+            }
+            TabLabel {
+                icon: Icons.gear;
+                current: BrowseView.tab == 3;
+                focused: BrowseView.on-bar && BrowseView.bar-focus == 3;
+            }
+        }
+        if TrackView.has-track: NowPlayingPill {
+            x: root.width - 96px - self.width;
+            y: 36px;
+            focused: BrowseView.on-bar && BrowseView.bar-focus == 4;
+            playing: TrackView.playing;
+            title: TrackView.title;
+            by: TrackView.by;
+            has-cover: TrackView.has-cover;
+            cover: TrackView.cover;
+        }
+    }
+}

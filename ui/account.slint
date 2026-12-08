@@ -1,0 +1,52 @@
+// Signing in to Spotify later (Settings): the phone page's code for just
+// that step.
+
+import { Theme, Icons } from "@tvos/theme.slint";
+import { Icon, ListRow } from "@tvos/components.slint";
+import { SetupView, Glyphs } from "types.slint";
+import { Heading, Body, QrPanel } from "pieces.slint";
+
+export component AccountScreen inherits Rectangle {
+    Rectangle {
+        x: 96px;
+        y: 140px;
+        width: 96px;
+        height: 96px;
+        border-radius: 48px;
+        background: #1DB954;
+        Icon {
+            x: 18px;
+            y: 18px;
+            data: Glyphs.spotify;
+            size: 60px;
+            color: black;
+        }
+    }
+    Heading {
+        x: 96px;
+        y: 290px;
+        width: 960px;
+        text: "Sign in to Spotify";
+        font-size: 72px;
+    }
+    Body {
+        x: 96px;
+        y: 400px;
+        width: 900px;
+        text: "Scan the code with your phone and sign in to Spotify there. Your playlists, albums, artists and podcasts come to the TV.\n\nAny network works, and no password is typed on the TV.";
+    }
+    QrPanel {
+        x: 1264px;
+        y: 200px;
+        qr: SetupView.qr;
+    }
+    Text {
+        x: 1264px;
+        y: 750px;
+        width: 520px;
+        text: "Back cancels";
+        color: Theme.text-3;
+        font-size: 22px;
+        horizontal-alignment: center;
+    }
+}

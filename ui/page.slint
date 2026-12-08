@@ -1,0 +1,133 @@
+// A page: an album, a playlist, an artist, a show or a song. Its picture
+// and colours behind it; Play and the rest; down, the songs, with the
+// header sliding away as the list takes the screen.
+
+import { Theme, Icons } from "@tvos/theme.slint";
+import { Icon, ListRow } from "@tvos/components.slint";
+import { PageView } from "types.slint";
+import { Art, Pill, TrackRow, Backdrop, Heading } from "pieces.slint";
+
+export component PageScreen inherits Rectangle {
+    // Down the list: the header slides away and the list has the screen.
+    property <bool> list-up: PageView.on-list && PageView.focus >= 3;
+    property <length> lift: self.list-up ? 540px : 0px;
+    property <int> keep: self.list-up ? 6 : 2;
+    property <length> list-scroll: max(0, PageView.focus - self.keep) * 80px
+        + (PageView.albums-at >= 0 && PageView.focus >= PageView.albums-at && PageView.focus > self.keep ? 70px : 0px);
+    animate lift, list-scroll { duration: Theme.row-scroll; easing: Theme.ease; }
+
+    Backdrop {
+        width: 100%;
+        height: 100%;
+        has-picture: PageView.has-backdrop;
+        picture: PageView.backdrop;
+        tint: PageView.tint;
+    }
+    Rectangle {
+        y: 0px - root.lift;
+        Art {
+            x: 96px;
+            y: 110px;
+            size: 420px;
+            card: PageView.card;
+            grow-factor: 1.0;
+            // Its shadow would show at the top as the list rises.
+            opacity: root.list-up ? 0 : 1;
+            animate opacity { duration: Theme.row-scroll; easing: Theme.ease; }
+        }
+        VerticalLayout {
+            x: 580px;
+            y: 110px;
+            width: 1244px;
+            height: 420px;
+            spacing: 10px;
+            alignment: end;
+            Text {
+                text: PageView.kind;
+                color: Theme.text-2;
+                font-size: 22px;
+                font-weight: 700;
+                letter-spacing: 1.5px;
+            }
+            Heading {
+                text: PageView.card.title;
+                font-size: PageView.card.title.character-count > 30 ? 56px : 72px;
+                max-height: 170px;
+                overflow: elide;
+            }
+            if PageView.card.subtitle != "": Text {
+                text: PageView.card.subtitle;
+                color: Theme.text;
+                font-size: 32px;
+                font-weight: 500;
+                overflow: elide;
+            }
+            Text {
+                text: PageView.meta;
+                color: Theme.text-2;
+                font-size: 22px;
+                overflow: elide;
+            }
+            if PageView.text != "": Text {
+                text: PageView.text;
+                color: Theme.text-3;
+                font-size: 22px;
+                wrap: word-wrap;
+                max-height: 60px;
+                overflow: elide;
+            }
+            HorizontalLayout {
+                padding-top: 22px;
+                spacing: 20px;
+                alignment: start;
+                for b[i] in PageView.buttons: Pill {
+                    label: b.label;
+                    icon: b.icon;
+                    filled: b.filled;
+                    focused: !PageView.on-list && PageView.focus == i;
+                }
+            }
+        }
+        // The songs, then an artist's albums.
+        Rectangle {
+            x: 76px;
+            y: 590px;
+            width: 1768px;
+            height: 960px;
+            clip: true;
+            Rectangle {
+                y: 0px - root.list-scroll;
+                width: 1768px;
+                for t[r] in PageView.tracks: track := Rectangle {
+                    property <int> i: PageView.first + r;
+                    y: track.i * 80px + (PageView.albums-at >= 0 && track.i >= PageView.albums-at ? 70px : 0px);
+                    width: 1768px;
+                    height: 76px;
+                    if track.i == PageView.albums-at: Text {
+                        x: 20px;
+                        y: -58px;
+                        text: "Albums";
+                        color: Theme.text;
+                        font-size: 30px;
+                        font-weight: 700;
+                    }
+                    TrackRow {
+                        width: 1768px;
+                        card: t;
+                        numbered: PageView.numbered && (PageView.albums-at < 0 || track.i < PageView.albums-at);
+                        focused: PageView.on-list && PageView.focus == track.i;
+                    }
+                }
+            }
+        }
+        if PageView.note != "": Text {
+            x: 96px;
+            y: 620px;
+            width: 1200px;
+            wrap: word-wrap;
+            text: PageView.note;
+            color: Theme.text-3;
+            font-size: 26px;
+        }
+    }
+}

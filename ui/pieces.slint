@@ -1,0 +1,481 @@
+// The pieces the screens are made of: a cover, a tile, a chip, a pill
+// button, a player control, a song's row, the blurred backdrop, the tab
+// bar's labels, the QR code's panel.
+
+import { Theme, Icons } from "@tvos/theme.slint";
+import { Icon } from "@tvos/components.slint";
+import { Card, Ui } from "types.slint";
+
+// Music's picture: a cover, or its colour and initials. Focused, it grows
+// and lifts; the picture is made the grown size, so focusing shows more
+// of it rather than scaling it (the renderer scales by picking pixels).
+export component Art {
+    in property <Card> card;
+    in property <length> size;
+    in property <bool> focused;
+    in property <float> grow-factor: 1.1;
+    property <length> grow: root.focused ? root.size * (root.grow-factor - 1) : 0px;
+    animate grow { duration: Theme.focus-move; easing: Theme.ease; }
+    width: root.size;
+    height: root.size;
+    Rectangle {
+        x: -root.grow / 2;
+        y: -root.grow / 2;
+        width: root.size + root.grow;
+        height: self.width;
+        border-radius: root.card.kind == 1 ? self.width / 2 : 12px;
+        background: root.card.color;
+        drop-shadow-offset-y: root.focused ? 22px : 6px;
+        drop-shadow-blur: root.focused ? 48px : 14px;
+        drop-shadow-color: root.focused ? #000000B0 : #00000060;
+        clip: true;
+        if root.card.has-picture: Image {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: root.size * root.grow-factor;
+            height: self.width;
+            source: root.card.picture;
+            image-fit: ImageFit.cover;
+        }
+        if !root.card.has-picture && root.card.kind != 4: Text {
+            text: root.card.mono;
+            color: #FFFFFFE0;
+            font-family: Ui.font;
+            font-size: root.size * 0.3;
+            font-weight: 800;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        // The light on a focused tile.
+        if root.focused: Rectangle {
+            background: @linear-gradient(160deg, #FFFFFF26 0%, #FFFFFF00 45%);
+        }
+    }
+}
+
+// A tile: the picture, its name and what it is under it.
+export component Tile {
+    in property <Card> card;
+    in property <bool> focused;
+    in property <length> size: 300px;
+    width: root.size;
+    height: root.size + 92px;
+    Art {
+        x: 0;
+        y: 0;
+        card: root.card;
+        size: root.size;
+        focused: root.focused;
+    }
+    property <length> lift: root.focused ? root.size * 0.05 : 0px;
+    animate lift { duration: Theme.focus-move; easing: Theme.ease; }
+    if root.card.playing: Icon {
+        x: root.card.kind == 1 ? (root.size - t.preferred-width - 30px) / 2 : 0px;
+        y: root.size + 22px + root.lift;
+        data: Icons.waveform;
+        size: 22px;
+        color: Ui.green;
+    }
+    t := Text {
+        x: root.card.playing && root.card.kind != 1 ? 30px : 0px;
+        y: root.size + 18px + root.lift;
+        width: root.size - self.x;
+        text: root.card.title;
+        color: root.focused ? Theme.text : #E6E9EE;
+        font-size: 24px;
+        font-weight: 600;
+        overflow: elide;
+        horizontal-alignment: root.card.kind == 1 ? center : left;
+    }
+    Text {
+        y: root.size + 52px + root.lift;
+        width: root.size;
+        text: root.card.subtitle;
+        color: Theme.text-3;
+        font-size: 20px;
+        overflow: elide;
+        horizontal-alignment: root.card.kind == 1 ? center : left;
+    }
+}
+
+// A word to tap: a recent search.
+export component Chip {
+    in property <string> label;
+    in property <bool> focused;
+    height: 64px;
+    width: t.preferred-width + 92px;
+    property <length> grow: root.focused ? 4px : 0px;
+    animate grow { duration: Theme.focus-move; easing: Theme.ease; }
+    Rectangle {
+        x: -root.grow;
+        y: -root.grow;
+        width: root.width + 2 * root.grow;
+        height: root.height + 2 * root.grow;
+        border-radius: self.height / 2;
+        background: root.focused ? Theme.focus : Theme.surface-2;
+        drop-shadow-offset-y: root.focused ? 10px : 0px;
+        drop-shadow-blur: root.focused ? 28px : 0px;
+        drop-shadow-color: #00000080;
+    }
+    Icon {
+        x: 24px;
+        y: (root.height - self.height) / 2;
+        data: Icons.search;
+        size: 22px;
+        color: root.focused ? Theme.ground : Theme.text-3;
+    }
+    t := Text {
+        x: 60px;
+        y: (root.height - self.height) / 2;
+        text: root.label;
+        color: root.focused ? Theme.ground : Theme.text;
+        font-size: 24px;
+        font-weight: 500;
+    }
+}
+
+// A pill button with an icon: Play, Shuffle, Add to Up Next…
+export component Pill {
+    in property <string> label;
+    in property <string> icon;
+    in property <bool> filled;
+    in property <bool> focused;
+    height: 72px;
+    width: root.label == "" ? 72px : t.preferred-width + 112px;
+    property <length> grow: root.focused ? 4px : 0px;
+    animate grow { duration: Theme.focus-move; easing: Theme.ease; }
+    Rectangle {
+        x: -root.grow;
+        y: -root.grow;
+        width: root.width + 2 * root.grow;
+        height: root.height + 2 * root.grow;
+        border-radius: self.height / 2;
+        background: root.focused ? Theme.focus : #FFFFFF1F;
+        drop-shadow-offset-y: root.focused ? 12px : 0px;
+        drop-shadow-blur: root.focused ? 32px : 0px;
+        drop-shadow-color: #00000090;
+    }
+    Icon {
+        x: root.label == "" ? (root.width - self.width) / 2 : 36px;
+        y: (root.height - self.height) / 2;
+        data: root.icon;
+        size: 28px;
+        filled: root.filled;
+        color: root.focused ? Theme.ground : Theme.text;
+    }
+    t := Text {
+        x: 78px;
+        y: (root.height - self.height) / 2;
+        visible: root.label != "";
+        text: root.label;
+        color: root.focused ? Theme.ground : Theme.text;
+        font-size: 26px;
+        font-weight: 600;
+    }
+}
+
+// A round control under the player's bar.
+export component Control {
+    in property <string> icon;
+    in property <bool> focused;
+    in property <bool> filled;
+    in property <bool> on;
+    in property <bool> toggle;
+    in property <string> badge;
+    in property <length> size: 84px;
+    width: root.size;
+    height: root.size + 16px;
+    property <length> grow: root.focused ? root.size * 0.12 : 0px;
+    animate grow { duration: Theme.focus-move; easing: Theme.ease; }
+    Rectangle {
+        x: -root.grow / 2;
+        y: -root.grow / 2;
+        width: root.size + root.grow;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: root.focused ? Theme.focus : transparent;
+        drop-shadow-offset-y: root.focused ? 12px : 0px;
+        drop-shadow-blur: root.focused ? 30px : 0px;
+        drop-shadow-color: #00000090;
+    }
+    Icon {
+        x: (root.size - self.width) / 2;
+        y: (root.size - self.height) / 2;
+        data: root.icon;
+        size: root.size * 0.42;
+        filled: root.filled;
+        color: root.focused ? Theme.ground : (root.toggle && !root.on ? #FFFFFF99 : Theme.text);
+    }
+    if root.badge != "": Text {
+        x: root.size * 0.62;
+        y: root.size * 0.14;
+        text: root.badge;
+        font-size: 16px;
+        font-weight: 800;
+        color: root.focused ? Theme.ground : Theme.text;
+    }
+    Rectangle {
+        x: (root.size - 6px) / 2;
+        y: root.size + 8px;
+        width: 6px;
+        height: 6px;
+        border-radius: 3px;
+        background: root.toggle && root.on ? Theme.text : transparent;
+    }
+}
+
+// A song in a list: its number or picture, name, artists, length.
+export component TrackRow {
+    in property <Card> card;
+    in property <bool> focused;
+    in property <bool> numbered;
+    height: 76px;
+    Rectangle {
+        border-radius: 14px;
+        background: root.focused ? Theme.focus : transparent;
+        drop-shadow-offset-y: root.focused ? 10px : 0px;
+        drop-shadow-blur: root.focused ? 28px : 0px;
+        drop-shadow-color: #00000080;
+    }
+    HorizontalLayout {
+        padding-left: 20px;
+        padding-right: 28px;
+        spacing: 22px;
+        Rectangle {
+            width: 56px;
+            if root.card.playing: Icon {
+                x: 14px;
+                y: (parent.height - self.height) / 2;
+                data: Icons.waveform;
+                size: 28px;
+                color: root.focused ? #0E8A3E : Ui.green;
+            }
+            if !root.card.playing && root.numbered: Text {
+                width: 100%;
+                height: 100%;
+                text: root.card.number;
+                color: root.focused ? Theme.on-focus-2 : Theme.text-3;
+                font-size: 24px;
+                font-weight: 500;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            if !root.card.playing && !root.numbered: Rectangle {
+                y: 10px;
+                width: 56px;
+                height: 56px;
+                border-radius: root.card.kind == 1 ? 28px : 8px;
+                background: root.card.color;
+                clip: true;
+                if root.card.has-picture: Image {
+                    width: 100%;
+                    height: 100%;
+                    source: root.card.picture;
+                    image-fit: ImageFit.cover;
+                }
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: root.card.title;
+                color: root.focused ? Theme.ground : (root.card.playing ? Ui.green : Theme.text);
+                font-size: 24px;
+                font-weight: root.focused ? 600 : 500;
+                overflow: elide;
+            }
+            if root.card.subtitle != "": HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                if root.card.explicit: Rectangle {
+                    y: 3px;
+                    width: 20px;
+                    height: 20px;
+                    border-radius: 4px;
+                    background: root.focused ? Theme.on-focus-2 : Theme.text-3;
+                    Text {
+                        text: "E";
+                        color: root.focused ? Theme.focus : Theme.ground;
+                        font-size: 13px;
+                        font-weight: 800;
+                    }
+                }
+                Text {
+                    text: root.card.subtitle;
+                    color: root.focused ? Theme.on-focus-2 : Theme.text-3;
+                    font-size: 20px;
+                    overflow: elide;
+                }
+            }
+        }
+        Text {
+            text: root.card.duration;
+            color: root.focused ? Theme.on-focus-2 : Theme.text-3;
+            font-size: 22px;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// The blurred picture behind a page, dimmed so words read on it.
+export component Backdrop {
+    in property <bool> has-picture;
+    in property <image> picture;
+    in property <color> tint;
+    Rectangle {
+        background: @linear-gradient(180deg, root.tint 0%, Theme.ground 100%);
+    }
+    if root.has-picture: Image {
+        width: 100%;
+        height: 100%;
+        source: root.picture;
+        image-fit: fill;
+    }
+    Rectangle {
+        background: @linear-gradient(180deg, #0B0D1026 0%, #0B0D1080 55%, #0B0D10F0 100%);
+    }
+}
+
+export component Heading inherits Text {
+    color: Theme.text;
+    font-family: Ui.font;
+    font-size: 64px;
+    font-weight: 700;
+    wrap: word-wrap;
+}
+
+export component Body inherits Text {
+    color: Theme.text-2;
+    font-family: Ui.font;
+    font-size: 30px;
+    wrap: word-wrap;
+}
+
+// ---------------------------------------------------------------------
+// The tab bar: Home, Search, Library, Settings; what plays on the right.
+
+export component TabLabel {
+    in property <string> label;
+    in property <string> icon;
+    in property <bool> focused;
+    in property <bool> current;
+    height: 60px;
+    width: root.label == "" ? 60px : t.preferred-width + 56px;
+    property <length> grow: root.focused ? 3px : 0px;
+    animate grow { duration: Theme.focus-move; easing: Theme.ease; }
+    Rectangle {
+        x: -root.grow;
+        y: -root.grow;
+        width: root.width + 2 * root.grow;
+        height: root.height + 2 * root.grow;
+        border-radius: self.height / 2;
+        background: root.focused ? Theme.focus : root.current ? #FFFFFF26 : transparent;
+        drop-shadow-offset-y: root.focused ? 10px : 0px;
+        drop-shadow-blur: root.focused ? 26px : 0px;
+        drop-shadow-color: #00000090;
+    }
+    if root.label == "": Icon {
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        data: root.icon;
+        size: 28px;
+        color: root.focused ? Theme.ground : root.current ? Theme.text : Theme.text-2;
+    }
+    t := Text {
+        x: 28px;
+        y: (root.height - self.height) / 2;
+        visible: root.label != "";
+        text: root.label;
+        color: root.focused ? Theme.ground : root.current ? Theme.text : Theme.text-2;
+        font-size: 26px;
+        font-weight: root.focused || root.current ? 600 : 500;
+    }
+}
+
+export component NowPlayingPill {
+    in property <bool> focused;
+    in property <bool> playing;
+    in property <string> title;
+    in property <string> by;
+    in property <bool> has-cover;
+    in property <image> cover;
+    height: 64px;
+    width: 380px;
+    property <length> grow: root.focused ? 3px : 0px;
+    animate grow { duration: Theme.focus-move; easing: Theme.ease; }
+    Rectangle {
+        x: -root.grow;
+        y: -root.grow;
+        width: root.width + 2 * root.grow;
+        height: root.height + 2 * root.grow;
+        border-radius: self.height / 2;
+        background: root.focused ? Theme.focus : #FFFFFF1A;
+        drop-shadow-offset-y: root.focused ? 10px : 0px;
+        drop-shadow-blur: root.focused ? 26px : 0px;
+        drop-shadow-color: #00000090;
+    }
+    Rectangle {
+        x: 8px;
+        y: 8px;
+        width: 48px;
+        height: 48px;
+        border-radius: 24px;
+        background: #1DB954;
+        clip: true;
+        if root.has-cover: Image {
+            width: 100%;
+            height: 100%;
+            source: root.cover;
+            image-fit: ImageFit.cover;
+        }
+    }
+    VerticalLayout {
+        x: 72px;
+        width: root.width - 72px - 60px;
+        alignment: center;
+        Text {
+            text: root.title;
+            color: root.focused ? Theme.ground : Theme.text;
+            font-size: 20px;
+            font-weight: 600;
+            overflow: elide;
+        }
+        Text {
+            text: root.by;
+            color: root.focused ? Theme.on-focus-2 : Theme.text-3;
+            font-size: 17px;
+            overflow: elide;
+        }
+    }
+    Icon {
+        x: root.width - 46px;
+        y: (root.height - self.height) / 2;
+        data: root.playing ? Icons.waveform : Icons.pause;
+        filled: !root.playing;
+        size: 22px;
+        color: root.focused ? #0E8A3E : Ui.green;
+    }
+}
+
+// The phone page's QR code on white, drawn at its size (460 px) so the
+// renderer never scales it.
+export component QrPanel inherits Rectangle {
+    in property <image> qr;
+    width: 520px;
+    height: 520px;
+    border-radius: Theme.radius-panel;
+    background: white;
+    drop-shadow-offset-y: 24px;
+    drop-shadow-blur: 60px;
+    drop-shadow-color: #00000080;
+    Image {
+        x: 30px;
+        y: 30px;
+        width: 460px;
+        height: 460px;
+        source: root.qr;
+        image-rendering: pixelated;
+    }
+}

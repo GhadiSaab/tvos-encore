@@ -189,15 +189,6 @@ impl Row {
     pub fn len(&self) -> usize {
         self.entries.len().max(usize::from(self.kind == RowKind::Field))
     }
-
-    pub fn height(&self) -> f32 {
-        match self.kind {
-            RowKind::Shelf => 500.0,
-            RowKind::Field => 120.0,
-            RowKind::Words => 150.0,
-            RowKind::Card => 230.0,
-        }
-    }
 }
 
 /// A page over the tabs.
