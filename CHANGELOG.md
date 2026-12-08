@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.5.0] - 2026-12-08
 
 - Home and the library open with your music at once: what was last
   loaded is kept on the TV and shown while Spotify is asked again.
