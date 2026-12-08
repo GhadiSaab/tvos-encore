@@ -45,6 +45,13 @@ export struct Row {
     cards: [Card],
 }
 
+// One step of setting up. state: 0 to come, 1 now, 2 done.
+export struct SetupRow {
+    title: string,
+    detail: string,
+    state: int,
+}
+
 export struct Button {
     label: string,
     icon: string,
@@ -546,6 +553,10 @@ export component EncoreWindow inherits Window {
     in property <bool> busy;
     in property <string> action;
     in property <int> setup-focus;
+    in property <[SetupRow]> setup-steps;
+    in property <int> setup-stage; // 0 the code, 1 pick the TV, 2 all set
+    in property <string> setup-button;
+    in property <int> setup-button-icon; // 0 keyboard, 1 later, 2 play
 
     // Browse: the tab bar and the rows under it.
     in property <int> tab; // 0 Home, 1 Search, 2 Library, 3 Settings
@@ -616,46 +627,111 @@ export component EncoreWindow inherits Window {
     }
 
     // -- 0: setting up ---------------------------------------------------
+    // The steps on the left, ticked off as the phone sends each; on the
+    // right, the code while the phone has steps left, then picking the TV,
+    // then all set.
     if root.place == 0: Rectangle {
         Rectangle {
             x: 96px;
-            y: 120px;
-            width: 72px;
-            height: 72px;
-            border-radius: 18px;
+            y: 96px;
+            width: 64px;
+            height: 64px;
+            border-radius: 16px;
             background: #1DB954;
             Icon {
-                x: 16px;
-                y: 16px;
+                x: 14px;
+                y: 14px;
                 data: Icons.music;
-                size: 40px;
+                size: 36px;
                 color: white;
             }
         }
         Heading {
             x: 96px;
-            y: 236px;
-            width: 1000px;
-            text: "Spotify on this TV";
-            font-size: 72px;
+            y: 186px;
+            width: 1060px;
+            text: root.setup-stage == 2 ? "You're all set" : "Spotify on this TV";
+            font-size: 64px;
         }
-        Body {
+        Text {
             x: 96px;
-            y: 350px;
-            width: 960px;
-            text: root.url != ""
-                ? "Scan the code with your phone. It walks you through your Soloist key and your own Spotify app, both made once on Spotify's site with a Premium account, then signs you in.\n\nAfter that, anyone at home picks “" + root.device-name + "” in the Spotify app."
-                : "Make a Soloist key on Spotify for Developers with a Premium account, then type it here with the remote.";
+            y: 272px;
+            width: 1000px;
+            text: root.setup-stage == 2
+                ? "Anyone at home can pick “" + root.device-name + "” in Spotify, or play from here."
+                : root.setup-stage == 1 ? "One last step, in Spotify on your phone."
+                : root.url != "" ? "Scan the code and follow the steps on your phone. Each one ticks off here as it reaches the TV."
+                : "Type your Soloist key with the remote; the rest follows here.";
+            color: Theme.text-2;
+            font-size: 26px;
+            wrap: word-wrap;
+        }
+        for step[i] in root.setup-steps: Rectangle {
+            x: 80px;
+            y: 350px + i * 84px;
+            width: 1040px;
+            height: 76px;
+            border-radius: 20px;
+            background: step.state == 1 ? Theme.surface-2 : transparent;
+            // The number, or a tick.
+            Rectangle {
+                x: 16px;
+                y: (parent.height - self.height) / 2;
+                width: 44px;
+                height: 44px;
+                border-radius: 22px;
+                background: step.state == 2 ? #1DB954 : step.state == 1 ? Theme.text : transparent;
+                border-width: step.state == 0 ? 2px : 0px;
+                border-color: Theme.line;
+                if step.state == 2: Icon {
+                    x: 10px;
+                    y: 10px;
+                    data: Icons.check;
+                    size: 24px;
+                    color: white;
+                }
+                if step.state != 2: Text {
+                    width: parent.width;
+                    height: parent.height;
+                    text: i + 1;
+                    color: step.state == 1 ? Theme.ground : Theme.text-3;
+                    font-size: 22px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+            Text {
+                x: 80px;
+                y: 9px;
+                width: parent.width - 100px;
+                text: step.title;
+                color: step.state == 0 ? Theme.text-3 : Theme.text;
+                font-size: 26px;
+                font-weight: step.state == 1 ? 700 : 500;
+                overflow: elide;
+            }
+            Text {
+                x: 80px;
+                y: 42px;
+                width: parent.width - 100px;
+                text: step.detail;
+                color: step.state == 2 ? Ui.green : Theme.text-3;
+                font-size: 20px;
+                overflow: elide;
+            }
         }
         ListRow {
             x: 96px;
             y: 700px;
             width: 720px;
-            label: "Type the key on the TV";
-            icon: Icons.keyboard;
+            label: root.setup-button;
+            icon: root.setup-button-icon == 0 ? Icons.keyboard : root.setup-button-icon == 2 ? Icons.play : Icons.chevron-right;
             focused: root.setup-focus == 0;
         }
-        if root.url != "": Rectangle {
+
+        // The code, while the phone has steps left.
+        if root.setup-stage == 0 && root.url != "": Rectangle {
             x: 1264px;
             y: 200px;
             width: 520px;
@@ -674,8 +750,17 @@ export component EncoreWindow inherits Window {
                 image-rendering: pixelated;
             }
         }
+        if root.setup-stage == 0 && root.url != "": Text {
+            x: 1264px;
+            y: 750px;
+            width: 520px;
+            text: "Wi-Fi or mobile data: any network works";
+            color: Theme.text-3;
+            font-size: 22px;
+            horizontal-alignment: center;
+        }
         // No address for a phone: the screen's other half is a soft glow.
-        if root.url == "": Rectangle {
+        if root.setup-stage == 0 && root.url == "": Rectangle {
             x: 1224px;
             y: 180px;
             width: 600px;
@@ -690,14 +775,122 @@ export component EncoreWindow inherits Window {
                 color: #1DB954;
             }
         }
-        if root.url != "": Text {
-            x: 1264px;
-            y: 750px;
-            width: 520px;
-            text: "Wi-Fi or mobile data: any network works";
-            color: Theme.text-3;
-            font-size: 22px;
-            horizontal-alignment: center;
+        // The phone's part is done: pick the TV in Spotify, as its device
+        // list shows it.
+        if root.setup-stage == 1: Rectangle {
+            x: 1224px;
+            y: 200px;
+            width: 600px;
+            height: 520px;
+            border-radius: Theme.radius-panel;
+            background: Theme.surface-1;
+            border-width: 1px;
+            border-color: Theme.line;
+            Text {
+                x: 48px;
+                y: 44px;
+                text: "In Spotify, tap the devices icon";
+                color: Theme.text-2;
+                font-size: 24px;
+            }
+            Rectangle {
+                x: 48px;
+                y: 110px;
+                width: parent.width - 96px;
+                height: 1px;
+                background: Theme.line;
+            }
+            Text {
+                x: 48px;
+                y: 140px;
+                text: "Select a device";
+                color: Theme.text-3;
+                font-size: 20px;
+                font-weight: 600;
+            }
+            // The TV, as the phone lists it.
+            Rectangle {
+                x: 32px;
+                y: 186px;
+                width: parent.width - 64px;
+                height: 104px;
+                border-radius: 20px;
+                background: #1DB95426;
+                border-width: 2px;
+                border-color: #1DB954;
+                Rectangle {
+                    x: 24px;
+                    y: (parent.height - self.height) / 2;
+                    width: 56px;
+                    height: 56px;
+                    border-radius: 14px;
+                    background: #1DB954;
+                    Icon {
+                        x: 12px;
+                        y: 12px;
+                        data: Icons.tv;
+                        size: 32px;
+                        color: white;
+                    }
+                }
+                Text {
+                    x: 104px;
+                    y: 22px;
+                    width: parent.width - 128px;
+                    text: root.device-name;
+                    color: Theme.text;
+                    font-size: 30px;
+                    font-weight: 700;
+                    overflow: elide;
+                }
+                Text {
+                    x: 104px;
+                    y: 60px;
+                    text: "Spotify Connect";
+                    color: Ui.green;
+                    font-size: 20px;
+                }
+            }
+            Text {
+                x: 48px;
+                y: 330px;
+                width: parent.width - 96px;
+                text: "Choose it once. The TV keeps it, and from then on everything starts from the remote.";
+                color: Theme.text-2;
+                font-size: 24px;
+                wrap: word-wrap;
+            }
+            Text {
+                x: 48px;
+                y: 440px;
+                text: "Waiting for your phone…";
+                color: Theme.text-3;
+                font-size: 22px;
+            }
+        }
+        // All set.
+        if root.setup-stage == 2: Rectangle {
+            x: 1224px;
+            y: 180px;
+            width: 600px;
+            height: 600px;
+            border-radius: 300px;
+            background: @radial-gradient(circle, #1DB95448 0%, #1DB95400 70%);
+            Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                width: 200px;
+                height: 200px;
+                border-radius: 100px;
+                background: #1DB954;
+                Icon {
+                    x: 50px;
+                    y: 50px;
+                    data: Icons.check;
+                    size: 100px;
+                    color: white;
+                }
+            }
         }
     }
 
@@ -776,33 +969,59 @@ export component EncoreWindow inherits Window {
                         focused: !root.on-bar && root.row-focus == r && root.col-focus == row.first + c;
                     }
                 }
-                if row.kind == 1: Rectangle {
+                // The search field: the content's full width, a quiet
+                // outline at rest; focused, it fills white and lifts like
+                // every other focusable thing.
+                if row.kind == 1: field := Rectangle {
                     property <bool> f: !root.on-bar && root.row-focus == r;
-                    x: 96px;
-                    y: 8px;
-                    width: 1100px;
-                    height: 88px;
-                    border-radius: 44px;
-                    background: self.f ? Theme.focus : Theme.surface-2;
-                    drop-shadow-offset-y: self.f ? 14px : 0px;
-                    drop-shadow-blur: self.f ? 34px : 0px;
-                    drop-shadow-color: #00000090;
+                    property <bool> typed: row.cards.length > 0;
+                    property <length> grow: self.f ? 6px : 0px;
+                    animate grow { duration: Theme.focus-move; easing: Theme.ease; }
+                    x: 96px - self.grow;
+                    y: 14px - self.grow;
+                    width: 1728px + 2 * self.grow;
+                    height: 76px + 2 * self.grow;
+                    border-radius: self.height / 2;
+                    background: self.f ? Theme.focus : Theme.surface-1;
+                    border-width: self.f ? 0px : 2px;
+                    border-color: Theme.line;
+                    drop-shadow-offset-y: self.f ? 12px : 0px;
+                    drop-shadow-blur: self.f ? 30px : 0px;
+                    drop-shadow-color: #00000080;
                     Icon {
-                        x: 34px;
+                        x: 32px;
                         y: (parent.height - self.height) / 2;
                         data: Icons.search;
-                        size: 32px;
-                        color: parent.f ? Theme.ground : Theme.text-2;
+                        size: 28px;
+                        color: parent.f ? Theme.ground : Theme.text-3;
                     }
                     Text {
-                        x: 90px;
+                        x: 80px;
                         y: (parent.height - self.height) / 2;
-                        width: parent.width - 130px;
+                        width: parent.width - 80px - hint.width - 56px;
                         text: row.title;
-                        color: parent.f ? Theme.ground : (row.cards.length > 0 ? Theme.text : Theme.text-3);
-                        font-size: 30px;
-                        font-weight: 500;
+                        color: parent.f ? (parent.typed ? Theme.ground : Theme.on-focus-2) : (parent.typed ? Theme.text : Theme.text-3);
+                        font-size: 28px;
+                        font-weight: parent.typed ? 600 : 400;
                         overflow: elide;
+                    }
+                    // What OK does, only while focused.
+                    hint := Rectangle {
+                        x: parent.width - self.width - 20px;
+                        y: (parent.height - self.height) / 2;
+                        width: parent.f ? hint-text.preferred-width + 36px : 0px;
+                        height: 44px;
+                        border-radius: 22px;
+                        background: #0B0D1014;
+                        clip: true;
+                        hint-text := Text {
+                            x: 18px;
+                            y: (parent.height - self.height) / 2;
+                            text: field.typed ? "OK to change" : "OK to type";
+                            color: Theme.on-focus-2;
+                            font-size: 20px;
+                            font-weight: 500;
+                        }
                     }
                 }
                 if row.kind == 2: HorizontalLayout {

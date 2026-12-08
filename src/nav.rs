@@ -234,6 +234,8 @@ impl Encore {
         }
         match self.status {
             Status::NeedKey => Place::Setup,
+            // Setting up, getting Soloist is one of the steps on screen.
+            Status::Downloading { .. } | Status::Starting | Status::Running { .. } if self.setup => Place::Setup,
             Status::Running { .. } => match self.pages.last() {
                 None => Place::Browse,
                 Some(Page::Detail(_)) => Place::Detail,
@@ -403,13 +405,17 @@ impl Encore {
     }
 
     fn setup_action(&mut self, a: Action) {
+        let need_key = self.status == Status::NeedKey || self.changing_key;
         match a {
-            Action::Ok => self.type_key(),
+            Action::Ok if need_key => self.type_key(),
+            // The key is in: done, or the rest later (Home says how).
+            Action::Ok => self.finish_setup(),
             Action::Back if self.changing_key => {
                 self.changing_key = false;
                 self.unpair();
             }
-            Action::Back => self.app.close(),
+            Action::Back if need_key => self.app.close(),
+            Action::Back => self.finish_setup(),
             _ => {}
         }
     }

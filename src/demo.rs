@@ -203,17 +203,40 @@ fn sign_in(e: &mut Encore) {
 pub fn step(e: &mut Encore, name: &str) -> bool {
     match name {
         "need-key-demo" => e.status(Status::NeedKey),
-        "downloading-demo" => e.status(Status::Downloading { bytes: 6_300_000 }),
-        "starting-demo" => e.status(Status::Starting),
+        // Set up once, getting a new Soloist build.
+        "downloading-demo" => {
+            e.setup = false;
+            e.status(Status::Downloading { bytes: 6_300_000 });
+        }
+        "starting-demo" => {
+            e.setup = false;
+            e.status(Status::Starting);
+        }
+        // Setting up: the phone sent the key, Soloist is on its way.
+        "setup-key-demo" => e.status(Status::Downloading { bytes: 6_300_000 }),
+        // Setting up: the phone's steps done, the TV not picked yet.
+        "setup-pick-demo" => {
+            e.status(running(Some(80)));
+            e.client_id = "demo-client".into();
+            sign_in(e);
+            feed(e, r#"{"type": "auth_state", "logged_in": false, "is_active": false, "device_name": "Living room"}"#);
+        }
+        // Setting up: every step done.
+        "setup-done-demo" => {
+            step(e, "setup-pick-demo");
+            feed(e, r#"{"type": "auth_state", "logged_in": true, "is_active": false, "device_name": "Living room"}"#);
+        }
         "failed-demo" => e.status(Status::Failed("Spotify's player couldn't be downloaded. Check the TV's connection to the internet.".into())),
         "bad-key-demo" => e.status(Status::BadKey),
         // Soloist up, never picked from a phone yet, nobody signed in.
         "waiting-demo" => {
+            e.setup = false;
             e.status(running(Some(80)));
             feed(e, r#"{"type": "auth_state", "logged_in": false, "is_active": false, "device_name": "Living room"}"#);
         }
         // Signed in, the TV paired, nothing playing: Home.
         "home-demo" => {
+            e.setup = false;
             e.status(running(Some(80)));
             sign_in(e);
             feed(e, r#"{"type": "auth_state", "logged_in": true, "is_active": false, "device_name": "Living room"}"#);
@@ -289,6 +312,7 @@ pub fn step(e: &mut Encore, name: &str) -> bool {
             e.saved.insert("spotify:artist:lanterns".into(), true);
         }
         "account-demo" => {
+            e.setup = false;
             e.status(running(Some(80)));
             feed(e, r#"{"type": "auth_state", "logged_in": true, "is_active": false, "device_name": "Living room"}"#);
             e.spotify_account();

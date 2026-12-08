@@ -135,8 +135,58 @@ impl Encore {
                 }
             }
             Place::Queue => self.draw_queue(),
-            Place::Setup | Place::Account => {}
+            Place::Setup => self.draw_setup(),
+            Place::Account => {}
         }
+    }
+
+    /// Setting up: the steps, what the screen's right half shows, the button.
+    fn draw_setup(&mut self) {
+        let steps = self.setup_steps();
+        let current = steps.iter().position(|s| !s.done);
+        let rows: Vec<crate::SetupRow> = steps
+            .iter()
+            .enumerate()
+            .map(|(i, s)| crate::SetupRow {
+                title: s.title.as_str().into(),
+                detail: s.detail.as_str().into(),
+                state: if s.done {
+                    2
+                } else if Some(i) == current {
+                    1
+                } else {
+                    0
+                },
+            })
+            .collect();
+        let phone_left = steps[..3].iter().any(|s| !s.done);
+        // 0 the code, 1 pick the TV, 2 all set.
+        let stage = if phone_left || self.changing_key {
+            0
+        } else if current.is_some() {
+            1
+        } else {
+            2
+        };
+        let need_key = self.status == Status::NeedKey || self.changing_key;
+        let button = if need_key {
+            "Type the key on the TV"
+        } else if current.is_none() {
+            "Start listening"
+        } else {
+            "Finish later"
+        };
+        let ui = &self.ui;
+        ui.set_setup_steps(ModelRc::new(VecModel::from(rows)));
+        ui.set_setup_stage(stage);
+        ui.set_setup_button(button.into());
+        ui.set_setup_button_icon(if need_key {
+            0
+        } else if current.is_none() {
+            2
+        } else {
+            1
+        });
     }
 
     /// A tile, a row or a chip for `item`; its picture asked for if `near`.

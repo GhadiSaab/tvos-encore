@@ -35,6 +35,8 @@ use tvos_encore::ws::{self, News};
 slint::include_modules!();
 
 const SEARCHES_KEY: &str = "recent-searches";
+/// Set once setting up was finished, or left for later.
+const SETUP_DONE_KEY: &str = "setup-done";
 
 /// Search: what was asked, what came, what was asked before.
 #[derive(Default)]
@@ -54,6 +56,14 @@ pub enum Input {
     Search,
 }
 
+/// One step of setting up, as the screen lists it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SetupStep {
+    pub title: String,
+    pub detail: String,
+    pub done: bool,
+}
+
 pub struct Encore {
     pub app: tvos_app::App,
     pub ui: EncoreWindow,
@@ -70,6 +80,9 @@ pub struct Encore {
     pub url: String,
     /// Setting a new key while one works.
     pub changing_key: bool,
+    /// Setting up: the steps stay on screen, ticked off as the phone
+    /// sends each, until the last is done or the viewer leaves it for later.
+    pub setup: bool,
     pub warned: bool,
 
     // Music.
@@ -157,6 +170,7 @@ fn main() {
         log::warn!("encore: the Spotify account couldn't be read: {err}");
         None
     });
+    let setup = web_session.is_none() && store.get_string(SETUP_DONE_KEY).ok().flatten().is_none();
     let view = draw::View::new(&ui);
     let encore = Encore {
         app: app.clone(),
@@ -170,6 +184,7 @@ fn main() {
         pairing: None,
         url: String::new(),
         changing_key: false,
+        setup,
         warned: false,
         recent,
         catalog: Catalog::default(),
@@ -306,6 +321,13 @@ impl Encore {
         self.status = s;
         if setting_up {
             self.open_setup_page();
+        } else if self.setup
+            && self.web_session.is_none()
+            && self.pairing.is_none()
+            && matches!(self.status, Status::Downloading { .. } | Status::Starting | Status::Running { .. })
+        {
+            // Back in the middle of setting up: the phone's steps left.
+            self.pair(Steps { key: false, account: true });
         }
         if matches!(self.status, Status::Running { .. }) && !self.catalog.loaded {
             self.load_catalog();
@@ -366,7 +388,10 @@ impl Encore {
         if self.web_session.is_some() {
             self.unpair();
         }
-        self.app.flash("Key saved", Tone::Success);
+        // Setting up, the steps on screen say so.
+        if !self.setup {
+            self.app.flash("Key saved", Tone::Success);
+        }
         self.ask(Ask::Key(key));
     }
 
@@ -395,7 +420,7 @@ impl Encore {
                 }
                 // A phone picked the TV: show what plays, unless the
                 // viewer is somewhere in the app.
-                if !had_track && self.playback.has_track() && self.pages.is_empty() && self.on_bar {
+                if !had_track && self.playback.has_track() && self.pages.is_empty() && self.on_bar && !self.setup {
                     self.open(Page::now_playing());
                 }
                 if !self.playback.has_track() {
@@ -524,6 +549,58 @@ impl Encore {
         self.open_setup_page();
     }
 
+    /// The steps of setting up, in order: each one's title, what it's at,
+    /// and whether it's done.
+    pub fn setup_steps(&self) -> [SetupStep; 4] {
+        let key = self.status != Status::NeedKey && !self.changing_key;
+        let app = !self.client_id.trim().is_empty() || self.web_session.is_some();
+        let signed_in = self.web_session.is_some();
+        let picked = self.playback.logged_in;
+        let key_detail = match &self.status {
+            Status::NeedKey => "From Spotify for Developers, on the phone's page".to_string(),
+            Status::Downloading { bytes } if *bytes > 0 => format!("Saved. Getting Spotify's player, {:.1} MB so far…", *bytes as f64 / 1e6),
+            Status::Downloading { .. } => "Saved. Getting Spotify's player…".into(),
+            Status::Starting => "Saved. Starting Spotify's player…".into(),
+            _ => "Saved".into(),
+        };
+        let pick_detail = if picked {
+            "Done: it plays from the remote now".to_string()
+        } else if signed_in && !matches!(self.status, Status::Running { .. }) {
+            "Once Spotify's player is ready".into()
+        } else {
+            "In Spotify on your phone, tap the devices icon and choose it. Only once.".into()
+        };
+        [
+            SetupStep { title: "Your Soloist key".into(), detail: key_detail, done: key },
+            SetupStep {
+                title: "Your Spotify app".into(),
+                detail: if app { "Sent to the TV".into() } else { "Made once on Spotify's site, then sent to the TV".into() },
+                done: app,
+            },
+            SetupStep {
+                title: "Sign in to Spotify".into(),
+                detail: if signed_in { "Signed in".into() } else { "For Home, search and your library".into() },
+                done: signed_in,
+            },
+            SetupStep { title: format!("Pick “{}” in Spotify", self.device_name), detail: pick_detail, done: picked },
+        ]
+    }
+
+    /// Setting up is over, done or left for later: Home.
+    pub fn finish_setup(&mut self) {
+        self.setup = false;
+        if self.status != Status::NeedKey && self.web_session.is_some() {
+            self.unpair();
+        }
+        if let Err(err) = self.app.local_storage().set(SETUP_DONE_KEY, b"1") {
+            log::warn!("encore: setting up couldn't be marked done: {err}");
+        }
+        self.pages.retain(|p| !matches!(p, Page::Account));
+        self.tab = Tab::Home;
+        self.on_bar = true;
+        self.bar_focus = 0;
+    }
+
     pub fn forget(&mut self) {
         self.confirm_forget = false;
         self.unpair();
@@ -539,7 +616,8 @@ impl Encore {
         self.bar_focus = 0;
         let store = self.app.local_storage();
         self.client_id.clear();
-        for key in [catalog::RECENT_KEY, oauth::SESSION_KEY, oauth::CLIENT_ID_KEY, SEARCHES_KEY] {
+        self.setup = true;
+        for key in [catalog::RECENT_KEY, oauth::SESSION_KEY, oauth::CLIENT_ID_KEY, SEARCHES_KEY, SETUP_DONE_KEY] {
             if let Err(err) = store.remove(key) {
                 log::warn!("encore: {key} couldn't be removed: {err}");
             }
@@ -595,7 +673,9 @@ impl Encore {
                         e.unpair();
                     }
                     e.save_web_session(session);
-                    e.app.flash("Signed in to Spotify", Tone::Success);
+                    if !e.setup {
+                        e.app.flash("Signed in to Spotify", Tone::Success);
+                    }
                     e.load_catalog();
                 }
                 Err(err) => {

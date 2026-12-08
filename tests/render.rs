@@ -8,6 +8,7 @@ use std::process::Command;
 
 const FOCUS: [u8; 3] = [0xFF, 0xFF, 0xFF];
 const TEXT: [u8; 3] = [0xF3, 0xF5, 0xF8];
+const GREEN: [u8; 3] = [0x1D, 0xB9, 0x54];
 
 fn dir() -> PathBuf {
     let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join("encore-render");
@@ -212,4 +213,24 @@ fn trouble_is_said_with_a_way_out() {
     // Never paired: Home says how, before anything else.
     let (p, _) = render("pair", "waiting-demo down");
     assert_eq!(pixel(&p, 90, 240), FOCUS, "the pairing card's focus ring");
+}
+
+#[test]
+fn setting_up_stays_until_every_step_is_done() {
+    // The key is in: the steps stay, with the code for the rest.
+    let (p, log) = render("setup-key", "setup-key-demo");
+    assert_eq!(pixel(&p, 1280, 216), FOCUS, "the code, for the phone's steps left");
+    assert_eq!(pixel(&p, 106, 378), GREEN, "step 1 ticked");
+    assert!(!log.contains("Key saved"), "no toast: the steps say it");
+    // The phone's part done: pick the TV, no code.
+    let (p, _) = render("setup-pick", "setup-pick-demo");
+    assert_ne!(pixel(&p, 1280, 216), FOCUS, "no code once the phone's steps are done");
+    // Picked: all set; OK goes to Home.
+    let (p, _) = render("setup-done", "setup-done-demo");
+    assert_eq!(pixel(&p, 106, 630), GREEN, "step 4 ticked");
+    let (p, _) = render("setup-finish", "setup-done-demo ok");
+    assert_eq!(pixel(&p, 760, 50), FOCUS, "Home's tab");
+    // Left for later: Home, with the pairing card first.
+    let (p, _) = render("setup-later", "setup-key-demo back");
+    assert_ne!(pixel(&p, 1280, 216), FOCUS, "setup left");
 }
