@@ -1,4 +1,4 @@
-//! Soloist, looked after (decision 0034 in TV OS): downloaded from
+//! Soloist, looked after (decision 0035 in TV OS): downloaded from
 //! Spotify's CDN into Encore's data (it may not be redistributed), checked
 //! for a new build every few days, started with its WebSocket on
 //! `127.0.0.1` and its sound through Encore's bridge, started again if it

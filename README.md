@@ -146,7 +146,7 @@ The code: `src/main.rs` (state, Soloist, the Web API), `src/nav.rs`
 (pages and the remote), `src/draw.rs` (the screen), `src/images.rs`
 (covers), `src/spotify.rs` (the Web API), `ui/main.slint` (the window).
 
-It needs a TV OS with audio streams for apps (decision 0034 in TV OS).
+It needs a TV OS with audio streams for apps (decision 0035 in TV OS).
 
 ## The remote
 

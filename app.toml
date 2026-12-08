@@ -1,7 +1,7 @@
 # Encore, an installed TV OS app (docs/apps/manifest.md in TV OS): the TV
 # as a Spotify Connect speaker. The release package puts this file next to
 # bin/, lib/ and the pictures. It needs a TV OS with audio streams
-# (decision 0034 there).
+# (decision 0035 there).
 id = "dev.ghadisaab.encore"
 name = "Encore"
 version = "0.3.8"

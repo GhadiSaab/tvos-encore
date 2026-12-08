@@ -1,4 +1,4 @@
-//! Encore: Spotify on TV OS (decision 0034 in TV OS).
+//! Encore: Spotify on TV OS (decision 0035 in TV OS).
 //!
 //! Spotify's Soloist plays: Encore downloads and runs it, hands its sound
 //! to TV OS's audio stream and is its screen. Around it, a TV music app on
