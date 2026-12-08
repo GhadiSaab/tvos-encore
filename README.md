@@ -58,6 +58,17 @@ podcasts.
 | --- | --- |
 | ![Recent searches](docs/screenshots/search-start.png) | ![Your library](docs/screenshots/library.png) |
 
+## On TV OS's Home
+
+Encore puts two rows on TV OS's Home, under the apps, that stay there
+while Encore is closed: **Recently Played** (what played on the TV, then
+what the account played elsewhere) and **Your Playlists**. Each card is
+the cover on its own blurred colours. OK on a card opens Encore right
+there: a playlist, an album or a podcast on its page, a song playing.
+Encore also opens `spotify:` URIs and `open.spotify.com` links that
+other apps hand to TV OS. Signing out takes the playlists away;
+forgetting the account takes both rows away.
+
 ## Setting up
 
 One QR code, scanned once, on Wi-Fi or mobile data, and one Spotify

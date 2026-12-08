@@ -143,6 +143,20 @@ impl Images {
 /// Fetch (from the cache if it was fetched before) and decode, on a
 /// worker thread.
 pub fn fetch(url: &str, size: Size, cache: &CacheStorage) -> Result<Decoded, String> {
+    let bytes = cover_bytes(url, cache)?;
+    let img = match image::load_from_memory(&bytes) {
+        Ok(img) => img.to_rgb8(),
+        Err(err) => {
+            // Not a picture after all: don't keep it.
+            let _ = cache.remove(&cache_key(url));
+            return Err(err.to_string());
+        }
+    };
+    Ok(decode(img, size))
+}
+
+/// A cover's bytes: from the cache, or fetched and kept there.
+pub fn cover_bytes(url: &str, cache: &CacheStorage) -> Result<Vec<u8>, String> {
     let key = cache_key(url);
     let bytes = match cache.get(&key).ok().flatten() {
         Some(bytes) => bytes,
@@ -154,15 +168,7 @@ pub fn fetch(url: &str, size: Size, cache: &CacheStorage) -> Result<Decoded, Str
             bytes
         }
     };
-    let img = match image::load_from_memory(&bytes) {
-        Ok(img) => img.to_rgb8(),
-        Err(err) => {
-            // Not a picture after all: don't keep it.
-            let _ = cache.remove(&key);
-            return Err(err.to_string());
-        }
-    };
-    Ok(decode(img, size))
+    Ok(bytes)
 }
 
 /// A cover's name in the cache: its address, hashed (keys are letters,

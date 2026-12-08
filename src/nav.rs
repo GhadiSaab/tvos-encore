@@ -701,7 +701,7 @@ impl Encore {
     }
 
     /// OK on a card: a song plays (in its album), the rest open.
-    fn activate(&mut self, entry: Entry) {
+    pub fn activate(&mut self, entry: Entry) {
         let item = match entry {
             Entry::Act { act: Act::SignIn, .. } => return self.spotify_account(),
             Entry::Act { act: Act::Pair, .. } => return self.app.flash("Open Spotify on your phone and pick this TV from the devices list", Tone::Info),

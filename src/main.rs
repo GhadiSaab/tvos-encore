@@ -18,6 +18,7 @@
 mod account;
 mod demo;
 mod draw;
+mod home;
 mod images;
 mod music;
 mod nav;
@@ -58,6 +59,8 @@ pub struct Encore {
     pub images: Images,
     /// The focus resting on a tile: its page is fetched ahead.
     dwell: slint::Timer,
+    /// Encore's rows on TV OS's Home.
+    home: home::Home,
     /// The tabs' rows as last made, and what they were made from.
     rows: RefCell<Option<(nav::RowsKey, std::rc::Rc<Vec<nav::Row>>)>>,
     /// The Web API's requests.
@@ -133,6 +136,7 @@ fn main() {
         nav: Nav::new(),
         images: Images::default(),
         rows: RefCell::new(None),
+        home: home::Home::default(),
         dwell: slint::Timer::default(),
         web: Pool::new("web", 4),
         fetch: Pool::new("covers", images::RUNNING),
@@ -174,7 +178,11 @@ fn main() {
     // Where the song is, twice a second, while it shows.
     let ticker = slint::Timer::default();
     ticker.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(500), || with(|e| e.draw_position()));
-    with(|e| e.draw());
+    with(|e| {
+        e.draw();
+        // Home's rows as they are now (the shell may hold older ones).
+        e.publish_home();
+    });
     ui.show().expect("show the window");
     if let Err(e) = app.run() {
         eprintln!("tvos-encore: {e}");
@@ -189,6 +197,7 @@ impl Encore {
                 self.action(action);
                 self.focus_moved();
             }
+            Event::Open(Some(uri)) => self.open_link(&uri),
             Event::Preferences(p) => self.ui.set_reduce_motion(p.reduce_motion),
             Event::Visible(v) => {
                 self.visible = v;

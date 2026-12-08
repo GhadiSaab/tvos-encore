@@ -309,6 +309,8 @@ impl Command {
 /// What Encore knows of Soloist's state.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Playback {
+    /// Soloist said whether it's logged in (`logged_in` means something).
+    pub auth_known: bool,
     pub logged_in: bool,
     pub active: bool,
     pub device_name: String,
@@ -339,6 +341,7 @@ impl Playback {
     pub fn apply(&mut self, e: Event) -> bool {
         match e {
             Event::AuthState { logged_in, is_active, device_name } => {
+                self.auth_known = true;
                 self.logged_in = logged_in;
                 self.active = is_active;
                 if !device_name.is_empty() {
@@ -350,6 +353,7 @@ impl Playback {
                 }
             }
             Event::PlaybackState { status, item, context, position, volume, is_active, options, .. } => {
+                self.auth_known = true;
                 self.logged_in = true;
                 self.status = status;
                 self.item = item;

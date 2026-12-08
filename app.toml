@@ -8,6 +8,9 @@ version = "0.5.0"
 exec = "bin/tvos-encore"
 color = "#1DB954"
 mono = "En"
+# Spotify URIs and share links open in Encore: its cards on TV OS's Home
+# give spotify: URIs.
+handles = ["spotify", "https://open.spotify.com"]
 # The banner (16:9), filling the tile.
 banner = "encore-tile.png"
 # The icon (square): beside its notifications and in Settings > Apps.

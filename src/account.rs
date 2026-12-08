@@ -191,6 +191,7 @@ impl Encore {
         }
         self.nav.pages.retain(|p| !matches!(p, Page::Account));
         self.nav.home();
+        self.open_pending_link();
     }
 
     /// Forget the key, the account and what played here.
@@ -205,6 +206,7 @@ impl Encore {
         self.music.touch();
         self.account.set_session(None);
         self.forget_cache();
+        self.forget_home();
         self.nav.pages.clear();
         self.images.clear();
         self.nav.home();
@@ -232,6 +234,7 @@ impl Encore {
             self.music.search.results.clear();
             self.music.touch();
             self.forget_cache();
+            self.publish_home();
             if let Err(err) = self.app.local_storage().remove(oauth::SESSION_KEY) {
                 log::warn!("encore: the sign-out couldn't be saved: {err}");
             }

@@ -136,6 +136,7 @@ impl Encore {
                         e.music.catalog = c;
                         e.music.fresh = true;
                         e.music.touch();
+                        e.publish_home();
                         e.music.error = None;
                     }
                     Err(err) => {

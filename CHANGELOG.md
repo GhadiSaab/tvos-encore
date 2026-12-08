@@ -1,5 +1,15 @@
 # Changelog
 
+## [Unreleased]
+
+- Encore on TV OS's Home: a **Recently Played** row and a **Your
+  Playlists** row, with covers made for Home's cards, that stay while
+  Encore is closed. OK on a card opens Encore on that playlist, album or
+  podcast, or plays the song (its page, until the TV was picked once in
+  Spotify). Signing out takes the playlists off Home; forgetting the
+  account takes both rows and their pictures.
+- Encore opens `spotify:` URIs and `open.spotify.com` links from TV OS.
+
 ## [0.5.0] - 2026-12-08
 
 - Home and the library open with your music at once: what was last

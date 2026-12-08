@@ -149,6 +149,7 @@ impl Encore {
         if self.player.running() && !self.music.fresh {
             self.load_catalog();
         }
+        self.open_pending_link();
     }
 
     /// What Soloist's WebSocket says.
@@ -186,6 +187,7 @@ impl Encore {
             }
             News::Disconnected(why) => log::warn!("encore: Soloist's WebSocket: {why}"),
         }
+        self.open_pending_link();
     }
 
     fn remember_playing(&mut self) {
@@ -197,6 +199,7 @@ impl Encore {
         if let Err(err) = self.app.local_storage().set_json(catalog::RECENT_KEY, &self.music.recent) {
             log::warn!("encore: recent music couldn't be saved: {err}");
         }
+        self.publish_home();
     }
 
     /// The name phones show, from the keyboard.
