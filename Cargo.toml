@@ -16,7 +16,7 @@ members = [".", "pulse-bridge"]
 
 [dependencies]
 # The TV OS app SDK, at the commit of TV OS with audio streams (decision
-# 0034 there). Bump the three together.
+# 0035 there). Bump the three together.
 tvos-app = { git = "https://github.com/GhadiSaab/tvos", rev = "2ad89a3e5b1ec5849442547668415a58c1e454b3" }
 tvos-http = { git = "https://github.com/GhadiSaab/tvos", rev = "2ad89a3e5b1ec5849442547668415a58c1e454b3" }
 # The UI's generated code uses slint directly: the same version as the SDK.
