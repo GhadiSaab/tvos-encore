@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tvos_app::Tone;
 use tvos_encore::audio::{self, SinkCall};
-use tvos_encore::catalog::{self, Item};
+use tvos_encore::catalog::{self, Item, Kind};
 use tvos_encore::manager::{self, Ask, Config, Manager, Status};
 use tvos_encore::soloist::{Command, Playback};
 use tvos_encore::spotify::Play;
@@ -26,11 +26,14 @@ pub struct Player {
     pub device_name: String,
     /// The expiry warning was shown this run.
     warned: bool,
+    /// An episode Soloist was asked to play, and where it should be once
+    /// it plays.
+    pub seek_to: Option<(String, u64)>,
 }
 
 impl Player {
     pub fn new(device_name: String) -> Player {
-        Player { manager: None, status: Status::NeedKey, client: None, playback: Playback::default(), audio: None, device_name, warned: false }
+        Player { manager: None, status: Status::NeedKey, client: None, playback: Playback::default(), audio: None, device_name, warned: false, seek_to: None }
     }
 
     pub fn ask(&self, a: Ask) {
@@ -111,6 +114,7 @@ impl Encore {
     }
 
     pub fn shutdown(&mut self) {
+        self.note_episode();
         self.player.client = None;
         self.account.pairing = None;
         if let Some(mut m) = self.player.manager.take() {
@@ -162,6 +166,15 @@ impl Encore {
             }
             News::Event(ev) => {
                 use tvos_encore::soloist::Event as E;
+                // An episode playing: where it was, in case it changes.
+                let was = self
+                    .player
+                    .playback
+                    .item
+                    .as_ref()
+                    .and_then(Item::from_entity)
+                    .filter(|i| i.kind == Kind::Episode)
+                    .map(|i| (i, self.player.playback.position.at(self.now()) as u64));
                 let had_track = self.player.playback.has_track();
                 let old_uri = self.player.playing_uri();
                 let new_queue = matches!(ev, E::TrackChanged { .. } | E::ContextChanged { .. });
@@ -170,8 +183,23 @@ impl Encore {
                 }
                 let uri = self.player.playing_uri();
                 if uri != old_uri {
+                    // The episode that played: where it stopped.
+                    if let Some((item, at)) = &was {
+                        self.note_episode_at(item, *at, true);
+                    }
                     self.remember_playing();
                     self.check_saved(&uri);
+                }
+                // An episode resuming through Soloist alone: there now.
+                if let Some((want, at)) = self.player.seek_to.clone() {
+                    if want == uri && self.player.playback.playing() {
+                        self.player.seek_to = None;
+                        self.player.send(Command::Seek(at));
+                    }
+                }
+                // Where an episode is (paused, sought).
+                if self.player.seek_to.is_none() {
+                    self.note_episode();
                 }
                 if new_queue {
                     self.player.send(Command::GetQueue(50));
@@ -216,7 +244,38 @@ impl Encore {
     /// Start music on the TV: through the Web API, in its context, when
     /// the TV is one of the signed-in account's devices; Soloist alone
     /// otherwise (`fallback`, a URI Soloist plays).
-    pub fn play(&mut self, play: Play, fallback: String, shuffle: bool) {
+    /// Where an episode playing is: noted, and saved every 10 s while it
+    /// plays (at once when it pauses, changes or finishes).
+    pub fn note_episode(&mut self) {
+        let Some(item) = self.player.playback.item.as_ref().and_then(Item::from_entity) else { return };
+        let at = self.player.playback.position.at(self.now()) as u64;
+        self.note_episode_at(&item, at, !self.player.playback.playing());
+    }
+
+    fn note_episode_at(&mut self, item: &Item, at_ms: u64, now: bool) {
+        if item.kind != Kind::Episode {
+            return;
+        }
+        let when = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let changed = self.music.episodes.note(item, at_ms, item.duration_ms, when);
+        if changed {
+            self.music.touch();
+        }
+        let due = self.music.episodes_saved.is_none_or(|t| t.elapsed() >= std::time::Duration::from_secs(10));
+        if changed || now || due {
+            self.music.episodes_saved = Some(std::time::Instant::now());
+            if let Err(err) = self.app.local_storage().set_json(tvos_encore::episodes::KEY, &self.music.episodes) {
+                log::warn!("encore: where the episode is couldn't be saved: {err}");
+            }
+        }
+        if changed {
+            self.publish_home();
+        }
+    }
+
+    /// Start `play`; `at_ms` into its first song or episode (an episode
+    /// resuming).
+    pub fn play(&mut self, play: Play, fallback: String, shuffle: bool, at_ms: u64) {
         if !self.player.playback.logged_in && !tvos_app::headless() {
             self.app.flash(format!("Pick “{}” once in Spotify on your phone first", self.player.device_name), Tone::Warning);
             return;
@@ -226,6 +285,8 @@ impl Encore {
             if !e.player.playback.active {
                 e.player.send(Command::Activate);
             }
+            // Soloist starts it from the top: seek once it's playing.
+            e.player.seek_to = (at_ms > 0).then(|| (fallback.clone(), at_ms));
             e.player.send(Command::PlayUri(fallback));
             e.player.send(Command::SetShuffle(shuffle));
         };
@@ -234,9 +295,12 @@ impl Encore {
         } else {
             let name = self.player.device_name.clone();
             self.web(
-                move |api| api.play_on(&name, &play),
+                move |api| api.play_on(&name, &play, at_ms),
                 move |e, r| match r {
-                    Ok(()) => e.player.send(Command::SetShuffle(shuffle)),
+                    Ok(()) => {
+                        e.player.seek_to = None;
+                        e.player.send(Command::SetShuffle(shuffle));
+                    }
                     Err(err) => {
                         log::info!("encore: playing through Soloist alone: {err}");
                         soloist(e);

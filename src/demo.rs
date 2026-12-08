@@ -162,12 +162,7 @@ pub fn detail(i: &Item) -> Detail {
             d.meta = spotify::join_dot(&["Album", "2025", "9 songs, 33 min"]);
         }
         Kind::Show => {
-            d.tracks = (1..=6)
-                .map(|n| Item {
-                    duration_ms: (1800 + n * 240) * 1000,
-                    ..item("episode", &format!("ep{n}"), &format!("Episode {n}: Notes from the night shift"), &header.title)
-                })
-                .collect();
+            d.tracks = (1..=6).map(|n| episode(n, &header.title)).collect();
             d.context_uri = header.uri.clone();
             d.meta = spotify::join_dot(&["Podcast", &header.subtitle, "48 episodes"]);
         }
@@ -180,6 +175,11 @@ pub fn detail(i: &Item) -> Detail {
     }
     d.header = header;
     d
+}
+
+/// A made-up podcast's episode.
+fn episode(n: u64, show: &str) -> Item {
+    Item { duration_ms: (1800 + n * 240) * 1000, ..item("episode", &format!("ep{n}"), &format!("Episode {n}: Notes from the night shift"), show) }
 }
 
 /// Search's made-up answer: songs and albums with the words in them.
@@ -309,6 +309,17 @@ pub fn step(e: &mut Encore, name: &str) -> bool {
             step(e, "playing-demo");
             e.nav.pages.clear();
             e.open(Page::detail(item("album", "citylights", "City Lights", "The Lanterns")));
+        }
+        // A podcast: one episode played, one under way.
+        "podcast-demo" => {
+            step(e, "playing-demo");
+            e.nav.pages.clear();
+            let show = item("show", "nightshift", "Night Shift", "Podcast");
+            let first = episode(1, &show.title);
+            let second = episode(2, &show.title);
+            e.music.episodes.note(&first, first.duration_ms - 5_000, first.duration_ms, 1);
+            e.music.episodes.note(&second, second.duration_ms * 2 / 5, second.duration_ms, 2);
+            e.open(Page::detail(show));
         }
         "artist-demo" => {
             step(e, "playing-demo");

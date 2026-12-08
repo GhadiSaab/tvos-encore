@@ -50,6 +50,21 @@ export component Art {
         if root.focused: Rectangle {
             background: @linear-gradient(160deg, #FFFFFF26 0%, #FFFFFF00 45%);
         }
+        // An episode under way: how far, along the foot of its cover.
+        if root.card.progress > 0: Rectangle {
+            x: parent.width * 0.08;
+            y: parent.height - self.height - parent.width * 0.06;
+            width: parent.width * 0.84;
+            height: max(4px, parent.width * 0.022);
+            border-radius: self.height / 2;
+            background: #0000008C;
+            Rectangle {
+                x: 0;
+                width: parent.width * root.card.progress;
+                border-radius: parent.border-radius;
+                background: #FFFFFFEB;
+            }
+        }
     }
 }
 
@@ -315,6 +330,21 @@ export component TrackRow {
             color: root.focused ? Theme.on-focus-2 : Theme.text-3;
             font-size: 22px;
             vertical-alignment: center;
+        }
+    }
+    // An episode under way: how far, under what's left.
+    if root.card.progress > 0: Rectangle {
+        x: root.width - 28px - self.width;
+        y: 54px;
+        width: 120px;
+        height: 4px;
+        border-radius: 2px;
+        background: root.focused ? #0000002E : #FFFFFF2E;
+        Rectangle {
+            x: 0;
+            width: parent.width * root.card.progress;
+            border-radius: 2px;
+            background: root.focused ? Theme.ground : Theme.text;
         }
     }
 }

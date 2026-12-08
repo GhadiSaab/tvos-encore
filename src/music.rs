@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
 use tvos_app::Tone;
 use tvos_encore::catalog::{Item, Kind, Library};
+use tvos_encore::episodes::Episodes;
 use tvos_encore::error::{Error, Result};
 use tvos_encore::spotify::{Catalog, Detail, Shelf};
 
@@ -76,6 +77,10 @@ pub struct Music {
     /// then, not on every key press.
     pub version: u64,
     pub pages: Pages,
+    /// Where podcast episodes stopped (episodes.rs), and when that was
+    /// last saved.
+    pub episodes: Episodes,
+    pub episodes_saved: Option<std::time::Instant>,
 }
 
 impl Music {
@@ -90,6 +95,8 @@ impl Music {
             saved: HashMap::new(),
             version: 0,
             pages: Pages::default(),
+            episodes: Episodes::default(),
+            episodes_saved: None,
         }
     }
 

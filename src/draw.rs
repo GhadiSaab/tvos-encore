@@ -13,6 +13,7 @@ use slint::{ComponentHandle, Global, Model, ModelRc, Rgb8Pixel, SharedPixelBuffe
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 use tvos_encore::catalog::{Item, Kind};
+use tvos_encore::episodes::{self, Progress};
 use tvos_encore::manager::{self, Status};
 use tvos_encore::soloist::{clock, Repeat};
 use tvos_encore::spotify;
@@ -219,6 +220,7 @@ impl Encore {
     fn card(&mut self, item: &Item, size: Size, near: bool) -> Card {
         let picture = if near { self.picture(&item.image_url, size) } else { self.images.get(&item.image_url, size).cloned() };
         let playing = !item.uri.is_empty() && self.player.playback.item.as_ref().is_some_and(|p| p.uri == item.uri);
+        let progress = self.music.episodes.progress(item);
         Card {
             title: item.title.as_str().into(),
             subtitle: item.subtitle.as_str().into(),
@@ -230,7 +232,15 @@ impl Encore {
             playing,
             explicit: item.explicit,
             number: String::new().into(),
-            duration: spotify::clock(item.duration_ms).into(),
+            duration: match progress {
+                Progress::Played => "Played".into(),
+                Progress::Started { left_ms, .. } => episodes::left(left_ms).into(),
+                Progress::NotStarted => spotify::clock(item.duration_ms).into(),
+            },
+            progress: match progress {
+                Progress::Started { fraction, .. } => fraction,
+                _ => 0.0,
+            },
         }
     }
 

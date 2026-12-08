@@ -13,6 +13,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use tvos_app::{Channel, ChannelKind, ContentItem, Tone};
 use tvos_encore::catalog::{self, Item, Kind};
+use tvos_encore::episodes::{Episodes, Progress};
 use tvos_encore::spotify::Catalog;
 
 /// The channels' ids.
@@ -59,10 +60,12 @@ fn subtitle(item: &Item) -> String {
 
 /// The items of each row, from what Encore knows: what played on this
 /// TV first, then what the account played elsewhere.
-pub fn rows(recent: &[Item], catalog: &Catalog, signed_in: bool) -> [(&'static str, Vec<Item>); 2] {
+pub fn rows(recent: &[Item], catalog: &Catalog, episodes: &Episodes, signed_in: bool) -> [(&'static str, Vec<Item>); 2] {
     let elsewhere = if signed_in { catalog.recent.as_slice() } else { &[] };
     let mut played: Vec<Item> = Vec::new();
-    for item in recent.iter().chain(elsewhere) {
+    // Podcasts to go back to first, then what played.
+    let continuing: Vec<Item> = episodes.continuing().map(|p| p.item.clone()).collect();
+    for item in continuing.iter().chain(recent).chain(elsewhere) {
         if played.len() < CARDS && !item.uri.is_empty() && !played.iter().any(|p| p.uri == item.uri) {
             played.push(item.clone());
         }
@@ -84,7 +87,7 @@ impl Encore {
             return;
         }
         let dir = self.home_dir();
-        let rows = rows(&self.music.recent.recent, &self.music.catalog, self.account.signed_in());
+        let rows = rows(&self.music.recent.recent, &self.music.catalog, &self.music.episodes, self.account.signed_in());
         let mut wanted = HashSet::new();
         for (id, items) in &rows {
             // Pictures first: a row waits for its own.
@@ -128,6 +131,10 @@ impl Encore {
                     uri: item.uri.clone(),
                     image: (!item.image_url.is_empty() && !self.home.failed.contains(&item.image_url))
                         .then(|| picture_path(dir, &item.image_url).to_string_lossy().into_owned()),
+                    progress: match self.music.episodes.progress(item) {
+                        Progress::Started { fraction, .. } => Some(fraction),
+                        _ => None,
+                    },
                     ..Default::default()
                 })
                 .collect(),
@@ -294,10 +301,10 @@ mod tests {
             ..Default::default()
         };
         let uris = |items: &[Item]| items.iter().map(|i| i.uri.clone()).collect::<Vec<_>>();
-        let [(_, played), (_, playlists)] = rows(&recent, &catalog, true);
+        let [(_, played), (_, playlists)] = rows(&recent, &catalog, &Episodes::default(), true);
         assert_eq!(uris(&played), ["spotify:track:a", "spotify:episode:b", "spotify:track:b"], "here first, then elsewhere, once each; no card without a URI");
         assert_eq!(playlists.len(), CARDS);
-        let [(_, played), (_, playlists)] = rows(&recent, &catalog, false);
+        let [(_, played), (_, playlists)] = rows(&recent, &catalog, &Episodes::default(), false);
         assert_eq!(uris(&played), ["spotify:track:a", "spotify:episode:b"]);
         assert!(playlists.is_empty(), "signed out: no playlists on Home");
     }

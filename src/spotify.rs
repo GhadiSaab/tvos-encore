@@ -402,7 +402,7 @@ impl Api {
     /// viewer's devices) in its context, from `offset`. Err when the TV
     /// isn't one of this account's devices: then the caller plays the
     /// URI alone through Soloist.
-    pub fn play_on(&self, device_name: &str, play: &Play) -> Result<()> {
+    pub fn play_on(&self, device_name: &str, play: &Play, at_ms: u64) -> Result<()> {
         let devices: Devices = self.get(&format!("{BASE}/me/player/devices"))?;
         let device = devices.devices.iter().find(|d| d.name.eq_ignore_ascii_case(device_name)).ok_or_else(|| Error::NotADevice(device_name.to_string()))?;
         let body = match play {
@@ -410,6 +410,11 @@ impl Api {
             Play::Context { context_uri, offset_uri } => json!({"context_uri": context_uri, "offset": {"uri": offset_uri}}),
             Play::Uris { uris, offset } => json!({"uris": uris, "offset": {"position": offset}}),
         };
+        // Where to start the first: an episode resumes.
+        let mut body = body;
+        if at_ms > 0 {
+            body["position_ms"] = json!(at_ms);
+        }
         self.send("PUT", &format!("{BASE}/me/player/play?device_id={}", device.id), Some(body))
     }
 
@@ -601,6 +606,7 @@ impl RawTrack {
             album_uri: self.album.map(|a| a.uri).unwrap_or_default(),
             artist_uri: self.artists.first().map(|a| a.uri.clone()).unwrap_or_default(),
             explicit: self.explicit,
+            ..Default::default()
         }
     }
 }
@@ -833,6 +839,17 @@ struct RawEpisode {
     images: Vec<ApiImage>,
     #[serde(default)]
     show: Option<RawShow>,
+    /// With the user-read-playback-position scope.
+    #[serde(default)]
+    resume_point: Option<ResumePoint>,
+}
+
+#[derive(Deserialize)]
+struct ResumePoint {
+    #[serde(default)]
+    fully_played: bool,
+    #[serde(default)]
+    resume_position_ms: u64,
 }
 
 impl RawEpisode {
@@ -851,6 +868,8 @@ impl RawEpisode {
             duration_ms: self.duration_ms,
             album_uri: show_uri,
             explicit: self.explicit,
+            resume_ms: self.resume_point.as_ref().map_or(0, |r| r.resume_position_ms),
+            played: self.resume_point.as_ref().is_some_and(|r| r.fully_played),
             ..Default::default()
         }
     }

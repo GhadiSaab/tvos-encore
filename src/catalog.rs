@@ -91,6 +91,16 @@ pub struct Item {
     pub artist_uri: String,
     #[serde(default)]
     pub explicit: bool,
+    /// An episode's place on Spotify (its `resume_point`), and whether
+    /// it was played to the end: see episodes.rs.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub resume_ms: u64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub played: bool,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 impl Item {

@@ -373,6 +373,11 @@ impl Encore {
                 if !signed_in {
                     rows.push(sign_in());
                 }
+                // Podcasts to go back to.
+                let continuing: Vec<Item> = music.episodes.continuing().take(12).map(|p| p.item.clone()).collect();
+                if !continuing.is_empty() {
+                    rows.push(Row::shelf(Shelf { title: "Continue Listening".into(), items: continuing }));
+                }
                 let mut shelves = music.catalog.home();
                 // What played here, when Spotify has no history to give.
                 if !shelves.iter().any(|s| s.title == "Recently played") && !music.recent.recent.is_empty() {
@@ -716,9 +721,12 @@ impl Encore {
                 } else {
                     Play::Context { context_uri: item.album_uri.clone(), offset_uri: item.uri.clone() }
                 };
-                self.play(play, item.uri.clone(), false);
+                self.play(play, item.uri.clone(), false, 0);
             }
-            Kind::Episode => self.play(Play::Uris { uris: vec![item.uri.clone()], offset: 0 }, item.uri.clone(), false),
+            Kind::Episode => {
+                let at = self.music.episodes.start_at(&item);
+                self.play(Play::Uris { uris: vec![item.uri.clone()], offset: 0 }, item.uri.clone(), false, at);
+            }
             _ => self.open(Page::detail(item)),
         }
     }
@@ -825,7 +833,9 @@ impl Encore {
                     // Not loaded (signed out): Soloist plays the URI itself.
                     _ => (Play::Context { context_uri: h.uri.clone(), offset_uri: String::new() }, h.uri.clone()),
                 };
-                self.play(play, fallback, shuffle);
+                // An episode's page: it resumes.
+                let at = self.music.episodes.start_at(&h);
+                self.play(play, fallback, shuffle, at);
             }
             Button::Like | Button::Follow => self.toggle_saved(&h),
             Button::Queue => self.add_to_queue(&h),
@@ -853,7 +863,8 @@ impl Encore {
         } else {
             Play::Context { context_uri: data.context_uri.clone(), offset_uri: track.uri.clone() }
         };
-        self.play(play, track.uri.clone(), false);
+        let at = self.music.episodes.start_at(track);
+        self.play(play, track.uri.clone(), false, at);
     }
 
     // -- Now Playing and Up Next ------------------------------------------

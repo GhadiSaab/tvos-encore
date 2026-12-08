@@ -4,6 +4,7 @@
 
 pub mod audio;
 pub mod catalog;
+pub mod episodes;
 pub mod error;
 pub mod http;
 pub mod manager;

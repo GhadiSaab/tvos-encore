@@ -45,6 +45,17 @@ song; Menu adds it to Up Next.
 | --- | --- |
 | ![An album's songs](docs/screenshots/album-tracks.png) | ![An artist](docs/screenshots/artist.png) |
 
+Podcasts pick up where they stopped. Encore notes where an episode is
+while it plays, so starting it again resumes there, a few seconds back
+(from the start once it was played to the end). Episodes Encore hasn't
+played take Spotify's own resume point. Their rows show what's left
+with a thin bar, or Played; Home has **Continue Listening** with the
+ones under way, and so does TV OS's Home row.
+
+| A podcast's episodes | Continue Listening |
+| --- | --- |
+| ![A podcast's episodes](docs/screenshots/podcast.png) | ![Continue Listening](docs/screenshots/continue.png) |
+
 ## Search and your library
 
 Search songs, artists, albums, playlists, podcasts and episodes, or paste

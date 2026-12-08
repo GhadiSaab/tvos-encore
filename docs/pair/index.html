@@ -96,7 +96,7 @@
 <script src="../relay.js"></script>
 <script>
   "use strict";
-  const SCOPES = "user-read-private user-read-recently-played user-top-read user-library-read user-library-modify playlist-read-private playlist-read-collaborative user-follow-read user-follow-modify playlist-modify-public user-read-playback-state user-modify-playback-state";
+  const SCOPES = "user-read-private user-read-recently-played user-top-read user-library-read user-library-modify playlist-read-private playlist-read-collaborative user-follow-read user-follow-modify playlist-modify-public user-read-playback-state user-modify-playback-state user-read-playback-position";
   const CALLBACK = "https://ghadisaab.github.io/tvos-encore/oauth-callback/";
   const $ = id => document.getElementById(id);
   const show = (el, text) => { el.textContent = text; el.hidden = !text; };

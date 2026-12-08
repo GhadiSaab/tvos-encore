@@ -116,6 +116,7 @@ fn main() {
     let store = app.local_storage();
     let device_name = store.get_string(player::NAME_KEY).ok().flatten().filter(|n| !n.trim().is_empty()).unwrap_or_else(player::default_name);
     let recent = store.get_json::<Library>(catalog::RECENT_KEY).ok().flatten().unwrap_or_default();
+    let episodes = store.get_json::<tvos_encore::episodes::Episodes>(tvos_encore::episodes::KEY).ok().flatten().unwrap_or_default();
     let history = store.get_json::<Vec<String>>(music::SEARCHES_KEY).ok().flatten().unwrap_or_default();
     let client_id = store.get_string(oauth::CLIENT_ID_KEY).ok().flatten().filter(|id| !id.trim().is_empty()).unwrap_or_default();
     let session = store.get_json::<oauth::Session>(oauth::SESSION_KEY).unwrap_or_else(|err| {
@@ -132,7 +133,7 @@ fn main() {
         ui: ui.clone_strong(),
         player: Player::new(device_name),
         account: Account::new(session, client_id, setup),
-        music: Music { catalog: kept.unwrap_or_default(), ..Music::new(recent, history) },
+        music: Music { catalog: kept.unwrap_or_default(), episodes, ..Music::new(recent, history) },
         nav: Nav::new(),
         images: Images::default(),
         rows: RefCell::new(None),
@@ -178,6 +179,16 @@ fn main() {
     // Where the song is, twice a second, while it shows.
     let ticker = slint::Timer::default();
     ticker.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(500), || with(|e| e.draw_position()));
+    // Where an episode is, noted while it plays.
+    let noter = slint::Timer::default();
+    noter.start(slint::TimerMode::Repeated, std::time::Duration::from_secs(5), || {
+        with(|e| {
+            if e.player.playback.playing() {
+                e.note_episode();
+                e.draw();
+            }
+        })
+    });
     with(|e| {
         e.draw();
         // Home's rows as they are now (the shell may hold older ones).

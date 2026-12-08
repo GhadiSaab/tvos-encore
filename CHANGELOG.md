@@ -9,6 +9,14 @@
   Spotify). Signing out takes the playlists off Home; forgetting the
   account takes both rows and their pictures.
 - Encore opens `spotify:` URIs and `open.spotify.com` links from TV OS.
+- Podcasts resume where they stopped: Encore notes where an episode is
+  while it plays (saved every 10 s, and when it pauses or changes), and
+  starting it again picks up a few seconds before. Played to the end, it
+  starts over. Episodes not played on the TV take Spotify's resume point
+  once you sign in again (the phone page now asks for it).
+- Episode rows show what's left and a thin bar, or Played. Home starts
+  with **Continue Listening**, with a bar on each tile; TV OS's Home
+  row puts those episodes first, with their progress.
 
 ## [0.5.0] - 2026-12-08
 
