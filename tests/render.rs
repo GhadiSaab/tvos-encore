@@ -176,9 +176,14 @@ fn settings_rename_sign_in_and_forget_after_asking() {
     assert!(!log.contains("text-input"));
     let (_, log) = render("rename", &format!("{settings} ok"));
     assert!(keyboard(&log).contains(r#""initial":"Living room""#), "{log}");
+    // Sign in asks for a client ID only when the build has none.
     let (_, log) = render("sign-in", &format!("{settings} down ok"));
-    let ask = keyboard(&log);
-    assert!(ask.contains(r#""title":"Spotify Web API client ID""#) && ask.contains(r#""secret":false"#), "{ask}");
+    if option_env!("ENCORE_SPOTIFY_CLIENT_ID").unwrap_or_default().is_empty() {
+        let ask = keyboard(&log);
+        assert!(ask.contains(r#""title":"Spotify Web API client ID""#) && ask.contains(r#""secret":false"#), "{ask}");
+    } else {
+        assert!(!log.contains("text-input"), "{log}");
+    }
     // Forget: the first OK only asks; Up or Back says no.
     for no in ["", "up", "back"] {
         let (_, log) = render("forget-no", &format!("{settings} down down down ok {no}"));
