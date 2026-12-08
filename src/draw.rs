@@ -311,19 +311,24 @@ impl Encore {
             .collect();
         self.view.page_buttons.sync(buttons);
 
+        // Only the rows that can show: a screen's worth above and below.
         let focus = if d.on_list { d.focus } else { 0 };
         let list: Vec<Item> = d.list().into_iter().cloned().collect();
-        let tracks: Vec<(u64, Card)> = list
+        let first = focus.saturating_sub(LIST_AROUND);
+        let rows: Vec<(u64, Card)> = list
             .iter()
             .enumerate()
+            .skip(first)
+            .take(2 * LIST_AROUND)
             .map(|(i, item)| {
                 let near = i + 4 >= focus && i <= focus + 14;
                 let mut c = self.card(item, Size::Thumb, near && !numbered);
                 c.number = (i + 1).to_string().into();
-                (card_key(&c), c)
+                (key((i, card_key(&c))), c)
             })
             .collect();
-        self.view.page_tracks.sync(tracks);
+        ui.set_page_first(first as i32);
+        self.view.page_tracks.sync(rows);
     }
 
     fn draw_queue(&mut self) {
@@ -411,6 +416,10 @@ impl Encore {
         self.ui.set_progress(if dur > 0.0 { (at / dur) as f32 } else { 0.0 });
     }
 }
+
+/// Rows of a long list kept above and below the focus: more than a
+/// screen (twelve rows) each way.
+const LIST_AROUND: usize = 20;
 
 pub fn kind_label(kind: &str) -> &'static str {
     match kind {

@@ -594,6 +594,9 @@ export component EncoreWindow inherits Window {
     in property <bool> page-numbered;
     in property <bool> page-on-list;
     in property <int> page-focus;
+    /// The list's index of `page-tracks`' first row: only the rows near the
+    /// focus are in the model, so a long list costs what a short one does.
+    in property <int> page-first;
     in property <bool> page-has-backdrop;
     in property <image> page-backdrop;
     in property <color> page-tint: #1E2228;
@@ -1071,11 +1074,12 @@ export component EncoreWindow inherits Window {
                 Rectangle {
                     y: 0px - page.list-scroll;
                     width: 1768px;
-                    for t[i] in root.page-tracks: Rectangle {
-                        y: i * 80px + (root.page-albums-at >= 0 && i >= root.page-albums-at ? 70px : 0px);
+                    for t[r] in root.page-tracks: track := Rectangle {
+                        property <int> i: root.page-first + r;
+                        y: track.i * 80px + (root.page-albums-at >= 0 && track.i >= root.page-albums-at ? 70px : 0px);
                         width: 1768px;
                         height: 76px;
-                        if i == root.page-albums-at: Text {
+                        if track.i == root.page-albums-at: Text {
                             x: 20px;
                             y: -58px;
                             text: "Albums";
@@ -1086,8 +1090,8 @@ export component EncoreWindow inherits Window {
                         TrackRow {
                             width: 1768px;
                             card: t;
-                            numbered: root.page-numbered && (root.page-albums-at < 0 || i < root.page-albums-at);
-                            focused: root.page-on-list && root.page-focus == i;
+                            numbered: root.page-numbered && (root.page-albums-at < 0 || track.i < root.page-albums-at);
+                            focused: root.page-on-list && root.page-focus == track.i;
                         }
                     }
                 }

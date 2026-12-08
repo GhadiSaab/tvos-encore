@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.3.4] - 2026-12-08
+
+- A long list (Liked Songs, a big playlist) keeps only the rows around
+  the focus in the window: with 500 songs a full frame draws in 20 ms
+  instead of 39, as fast as a 9-song album, and a press costs 0.17 ms.
+
 ## [0.3.3] - 2026-12-08
 
 - The audio bridge no longer corrupts memory when Soloist frees its main
@@ -95,3 +101,4 @@ A TV music app for Spotify, made for the remote.
 [0.3.1]: https://github.com/GhadiSaab/tvos-encore/releases/tag/v0.3.1
 [0.3.2]: https://github.com/GhadiSaab/tvos-encore/releases/tag/v0.3.2
 [0.3.3]: https://github.com/GhadiSaab/tvos-encore/releases/tag/v0.3.3
+[0.3.4]: https://github.com/GhadiSaab/tvos-encore/releases/tag/v0.3.4
