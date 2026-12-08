@@ -1,7 +1,7 @@
 [package]
 name = "tvos-encore"
 description = "Encore for TV OS: the TV as a Spotify Connect speaker, with Spotify's Soloist player"
-version = "0.3.6"
+version = "0.3.7"
 edition = "2021"
 rust-version = "1.96"
 license = "GPL-3.0-or-later"
@@ -39,8 +39,10 @@ tar = "0.4"
 # so Encore writes the Mozilla roots for it.
 webpki-root-certs = "1"
 base64 = "0.22"
-# The setup page's address, as a QR code.
+# The phone page's address, as a QR code, and what comes back from it
+# through a public relay, sealed with a key only the QR code holds.
 qrcodegen = "1.8"
+aes-gcm = "0.10"
 # Covers.
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 sha2 = "0.10"

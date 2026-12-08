@@ -3,7 +3,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src https://ntfy.sh">
 <title>Encore</title>
 <style>
   :root { color-scheme: dark; font-family: system-ui, sans-serif; }
@@ -16,11 +16,13 @@
   <h1 id="title">Returning to your TV…</h1>
   <p id="message">Keep this page open for a moment.</p>
 </main>
+<script src="../relay.js"></script>
 <script>
-  (() => {
+  (async () => {
     const current = new URL(window.location.href);
     const title = document.getElementById("title");
     const message = document.getElementById("message");
+    history.replaceState(null, "", current.pathname);
     try {
       const state = current.searchParams.get("state");
       const code = current.searchParams.get("code");
@@ -28,11 +30,25 @@
       if (error) throw new Error("Spotify sign-in was cancelled or refused.");
       if (!state || !code) throw new Error("Spotify did not return a sign-in code.");
 
-      const encoded = state.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(state.length / 4) * 4, "=");
-      const payload = JSON.parse(new TextDecoder().decode(Uint8Array.from(
-        atob(encoded),
-        c => c.charCodeAt(0)
-      )));
+      // Encore 0.3.7 and later: the code goes back through the relay.
+      const pairing = loadPairing();
+      if (pairing && pairing.state === state) {
+        title.textContent = "Sending to your TV…";
+        await sendToTv(pairing, { code, client_id: pairing.own ? pairing.c : null });
+        forgetPairing();
+        title.textContent = "You're signed in";
+        message.textContent = `Look at ${pairing.device || "your TV"}: your music is on its way. You can close this page.`;
+        return;
+      }
+
+      // Encore up to 0.3.6: back to the TV's own page, on the home network.
+      let payload;
+      try {
+        const encoded = state.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(state.length / 4) * 4, "=");
+        payload = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(encoded), c => c.charCodeAt(0))));
+      } catch {
+        throw new Error("This sign-in started in another browser. Open the TV's QR code again in this one.");
+      }
       const target = new URL(payload.callback);
       if (target.protocol !== "http:" || !target.hostname.match(/^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.|127\.)/)) {
         throw new Error("The TV did not provide a local callback address.");
@@ -41,8 +57,8 @@
       target.searchParams.set("state", state);
       window.location.replace(target.href);
     } catch (error) {
-      title.textContent = "Could not return to Encore";
-      message.textContent = `${error.message} Return to the TV and start sign-in again.`;
+      title.textContent = "Couldn't finish signing in";
+      message.textContent = `${error.message} Scan the code on the TV and try again.`;
     }
   })();
 </script>

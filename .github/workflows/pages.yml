@@ -5,6 +5,8 @@ on:
     branches: [main]
     paths:
       - docs/oauth-callback/**
+      - docs/pair/**
+      - docs/relay.js
       - .github/workflows/pages.yml
 
 permissions:

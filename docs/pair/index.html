@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src https://ntfy.sh">
+<title>Encore</title>
+<style>
+  :root { font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif; --bg: #000; --card: #1c1c1e; --line: #38383a; --text: #f5f5f7; --dim: #98989d; --green: #1db954; --blue: #0a84ff; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); -webkit-font-smoothing: antialiased; }
+  main { max-width: 32rem; margin: 0 auto; padding: max(2.5rem, env(safe-area-inset-top)) 1.25rem 3rem; }
+  h1 { font-size: 2rem; letter-spacing: -.02em; margin: 0 0 .4rem; }
+  .lead { color: var(--dim); font-size: 1.05rem; margin: 0 0 1.8rem; line-height: 1.45; }
+  section { background: var(--card); border-radius: 1.1rem; padding: 1.25rem; margin-bottom: 1rem; }
+  section.done { opacity: .75; }
+  h2 { font-size: 1.2rem; margin: 0 0 .35rem; display: flex; align-items: center; gap: .6rem; }
+  .n { flex: none; width: 1.7rem; height: 1.7rem; border-radius: 50%; background: var(--green); color: #000; font-size: .95rem; display: grid; place-items: center; }
+  .done .n { background: var(--dim); }
+  p { color: var(--dim); line-height: 1.45; margin: .3rem 0 .9rem; }
+  a.button, button { display: block; width: 100%; text-align: center; font: inherit; font-size: 1.05rem; font-weight: 600; padding: .85rem; border-radius: .8rem; border: 0; margin-top: .6rem; text-decoration: none; cursor: pointer; }
+  .primary { background: var(--green); color: #000; }
+  .secondary { background: #2c2c2e; color: var(--text); }
+  button:disabled { opacity: .5; }
+  .field { display: flex; gap: .5rem; margin-top: .6rem; }
+  input { flex: 1; min-width: 0; font: inherit; font-size: 1rem; padding: .8rem; border-radius: .8rem; border: 1px solid var(--line); background: #000; color: var(--text); }
+  .field button { width: auto; margin: 0; padding: .8rem 1rem; }
+  .err { color: #ff6961; }
+  .ok { color: var(--green); font-weight: 600; }
+  .link { background: none; color: var(--blue); font-weight: 500; padding: .5rem 0 0; }
+  ol { padding-left: 1.2rem; margin: .4rem 0; color: var(--dim); line-height: 1.5; }
+  ol li { margin: .5rem 0; }
+  .copy { display: flex; align-items: center; gap: .5rem; background: #000; border: 1px solid var(--line); border-radius: .7rem; padding: .45rem .45rem .45rem .7rem; margin-top: .35rem; }
+  .copy code { flex: 1; min-width: 0; overflow-wrap: anywhere; color: var(--text); font-size: .9rem; }
+  .copy button { width: auto; margin: 0; padding: .45rem .8rem; font-size: .9rem; }
+  [hidden] { display: none !important; }
+</style>
+<main>
+  <h1 id="title">Spotify on your TV</h1>
+  <p class="lead" id="lead">Two steps, a minute each. This works on Wi-Fi or mobile data.</p>
+
+  <section id="key" hidden>
+    <h2><span class="n">1</span>Your Soloist key</h2>
+    <p>Spotify gives each Premium account one key for speakers like this TV. You only do this once.</p>
+    <a class="button secondary" href="https://developer.spotify.com/dashboard/soloist" target="_blank" rel="noreferrer">Open my key on Spotify ↗</a>
+    <p>Log in, tap <b>Generate</b> if there's no key yet, then <b>Copy</b> and come back here.</p>
+    <div class="field">
+      <input id="key-input" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="spak_…">
+      <button class="secondary" data-paste="key-input">Paste</button>
+    </div>
+    <button class="primary" id="key-send">Send to the TV</button>
+    <p class="err" id="key-err" hidden></p>
+    <p class="ok" id="key-ok" hidden></p>
+  </section>
+
+  <section id="account" hidden>
+    <h2><span class="n" id="account-n">2</span>Sign in to Spotify</h2>
+    <p>Brings your playlists, albums and library to the TV. Your password stays with Spotify.</p>
+    <div id="builtin">
+      <button class="primary" id="sign-in">Sign in to Spotify</button>
+      <button class="link" id="show-own">Spotify says you can't sign in? Use your own Spotify app</button>
+    </div>
+    <div id="own" hidden>
+      <p>Your own free Spotify app lets your account sign in. It takes a minute, once:</p>
+      <ol>
+        <li>Your name, for the app's name:
+          <div class="field"><input id="own-name" autocomplete="given-name" placeholder="Your name"></div></li>
+        <li><a href="https://developer.spotify.com/dashboard/create" target="_blank" rel="noreferrer">Open Create app on Spotify ↗</a> and log in.</li>
+        <li>Copy each of these into its box:
+          <div>App name</div><div class="copy"><code id="own-app-name">Encore</code><button class="secondary" data-copy="own-app-name">Copy</button></div>
+          <div>App description</div><div class="copy"><code id="own-desc">Spotify on my TV</code><button class="secondary" data-copy="own-desc">Copy</button></div>
+          <div>Redirect URI (then tap Add)</div><div class="copy"><code id="own-redirect">https://ghadisaab.github.io/tvos-encore/oauth-callback/</code><button class="secondary" data-copy="own-redirect">Copy</button></div></li>
+        <li>Tick <b>Web API</b> and the terms, then <b>Save</b>.</li>
+        <li>Copy the <b>Client ID</b> at the top of your new app's page:
+          <div class="field">
+            <input id="own-id" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Client ID">
+            <button class="secondary" data-paste="own-id">Paste</button>
+          </div></li>
+      </ol>
+      <button class="primary" id="own-sign-in">Sign in to Spotify</button>
+    </div>
+    <p class="err" id="account-err" hidden></p>
+  </section>
+
+  <section id="nothing" hidden>
+    <h2>Scan the code on your TV</h2>
+    <p>This page opens from the QR code Encore shows on the TV. Open Encore and scan it again.</p>
+  </section>
+</main>
+<script src="../relay.js"></script>
+<script>
+  "use strict";
+  const SCOPES = "user-read-private user-read-recently-played user-top-read user-library-read user-library-modify playlist-read-private playlist-read-collaborative user-follow-read user-follow-modify playlist-modify-public user-read-playback-state user-modify-playback-state";
+  const CALLBACK = "https://ghadisaab.github.io/tvos-encore/oauth-callback/";
+  const $ = id => document.getElementById(id);
+  const show = (el, text) => { el.textContent = text; el.hidden = !text; };
+
+  // From the QR code, or, if the phone reloaded the page, as it was kept.
+  const f = new URLSearchParams(location.hash.slice(1));
+  const pairing = f.get("t")
+    ? { t: f.get("t"), k: f.get("k") || "", c: f.get("c") || "", p: f.get("p") || "", device: f.get("d") || "your TV", need: (f.get("need") || "").split(",") }
+    : loadPairing() || { t: "", k: "", c: "", p: "", device: "", need: [] };
+  const { device, need } = pairing;
+  if (pairing.t) savePairing(pairing);
+  // The secrets leave the address bar (and the history) at once.
+  history.replaceState(null, "", location.pathname);
+
+  if (!/^encore-[0-9a-f]{32}$/.test(pairing.t) || !pairing.k) {
+    $("nothing").hidden = false;
+    $("lead").hidden = true;
+  } else {
+    $("title").textContent = `Spotify on ${device}`;
+    $("key").hidden = !need.includes("key");
+    $("account").hidden = !need.includes("account");
+    $("account-n").textContent = need.includes("key") ? "2" : "1";
+    if (!need.includes("key")) $("lead").textContent = "One step. This works on Wi-Fi or mobile data.";
+    if (!pairing.c) { $("builtin").hidden = true; $("own").hidden = false; }
+  }
+
+  document.querySelectorAll("[data-paste]").forEach(b => b.addEventListener("click", async () => {
+    try { $(b.dataset.paste).value = (await navigator.clipboard.readText()).trim(); }
+    catch { $(b.dataset.paste).focus(); }
+  }));
+  document.querySelectorAll("[data-copy]").forEach(b => b.addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText($(b.dataset.copy).textContent); b.textContent = "Copied"; setTimeout(() => b.textContent = "Copy", 1500); } catch {}
+  }));
+  $("own-name").addEventListener("input", e => {
+    const name = e.target.value.trim();
+    $("own-app-name").textContent = name ? `Encore – ${name}` : "Encore";
+  });
+  $("show-own").addEventListener("click", () => { $("builtin").hidden = true; $("own").hidden = false; });
+
+  $("key-send").addEventListener("click", async () => {
+    const key = $("key-input").value.trim();
+    show($("key-err"), "");
+    if (key.length < 8 || /\s/.test(key)) return show($("key-err"), "That doesn't look like a key. Copy it again from Spotify's page.");
+    $("key-send").disabled = true;
+    try {
+      await sendToTv(pairing, { key });
+      $("key").classList.add("done");
+      show($("key-ok"), `✓ ${device} has the key.`);
+      $("key-send").hidden = true;
+    } catch (e) {
+      show($("key-err"), `It didn't reach the TV: ${e.message} Try again.`);
+    } finally {
+      $("key-send").disabled = false;
+    }
+  });
+
+  function signIn(clientId, own) {
+    const state = b64encode(crypto.getRandomValues(new Uint8Array(18)));
+    savePairing({ ...pairing, c: clientId, own, state });
+    const u = new URL("https://accounts.spotify.com/authorize");
+    Object.entries({ response_type: "code", client_id: clientId, redirect_uri: CALLBACK, scope: SCOPES, state, code_challenge_method: "S256", code_challenge: pairing.p, show_dialog: "true" })
+      .forEach(([k, v]) => u.searchParams.set(k, v));
+    location.href = u.href;
+  }
+  $("sign-in").addEventListener("click", () => signIn(pairing.c, false));
+  $("own-sign-in").addEventListener("click", () => {
+    const id = $("own-id").value.trim();
+    if (!/^[0-9a-f]{32}$/i.test(id)) return show($("account-err"), "A Client ID is 32 letters and digits, at the top of your app's page.");
+    show($("account-err"), "");
+    signIn(id, true);
+  });
+</script>
+</html>

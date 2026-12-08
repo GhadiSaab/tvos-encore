@@ -27,7 +27,7 @@ use tvos_encore::audio::{self, SinkCall};
 use tvos_encore::catalog::{self, Item, Library};
 use tvos_encore::manager::{self, Ask, Config, Manager, Status};
 use tvos_encore::oauth;
-use tvos_encore::setup;
+use tvos_encore::pair::{self, Pairing, Steps};
 use tvos_encore::soloist::{Command, Playback};
 use tvos_encore::spotify::{self, Catalog, Play, Shelf};
 use tvos_encore::ws::{self, News};
@@ -52,7 +52,6 @@ pub enum Input {
     Key,
     Name,
     Search,
-    ClientId,
 }
 
 pub struct Encore {
@@ -66,8 +65,8 @@ pub struct Encore {
     pub client: Option<ws::Client>,
     pub playback: Playback,
     pub audio: Option<audio::Server>,
-    /// The setup page for the phone, and its address.
-    pub setup_page: Option<setup::Page>,
+    /// The phone's page, listening, and its address for the QR code.
+    pub pairing: Option<Pairing>,
     pub url: String,
     /// Setting a new key while one works.
     pub changing_key: bool,
@@ -96,8 +95,6 @@ pub struct Encore {
 
     // Spotify's Web API.
     pub web_session: Option<oauth::Session>,
-    pub oauth_flow: Option<oauth::Flow>,
-    pub account_url: String,
     pub client_id: String,
     pub input: Option<(u32, Input)>,
 
@@ -175,7 +172,7 @@ fn main() {
         client: None,
         playback: Playback::default(),
         audio: None,
-        setup_page: None,
+        pairing: None,
         url: String::new(),
         changing_key: false,
         warned: false,
@@ -194,8 +191,6 @@ fn main() {
         confirm_forget: false,
         pages: Vec::new(),
         web_session,
-        oauth_flow: None,
-        account_url: String::new(),
         client_id,
         input: None,
         now_ms: None,
@@ -209,7 +204,6 @@ fn main() {
         with(|e| {
             e.now_ms = Some(0.0);
             e.device_name = "Living room".into();
-            e.url = "http://192.168.1.20:41234/5f0c2a9e81d34b7a6c15e2f0".into();
             e.status(Status::NeedKey);
         });
         app.on_script_step(|step| {
@@ -269,7 +263,7 @@ impl Encore {
 
     fn shutdown(&mut self) {
         self.client = None;
-        self.setup_page = None;
+        self.pairing = None;
         if let Some(mut m) = self.manager.take() {
             m.stop();
         }
@@ -317,27 +311,50 @@ impl Encore {
         self.status = s;
         if setting_up {
             self.open_setup_page();
-        } else if !self.changing_key {
-            self.setup_page = None;
         }
         if matches!(self.status, Status::Running { .. }) && !self.catalog.loaded {
             self.load_catalog();
         }
     }
 
-    /// Serve the setup page (a real run only).
+    /// The setup screen's QR code: the key, and the sign-in if not yet.
     fn open_setup_page(&mut self) {
-        if self.setup_page.is_some() || tvos_app::headless() {
+        if !self.pairing.as_ref().is_some_and(|p| p.steps().key) {
+            self.pair(Steps { key: true, account: self.web_session.is_none() });
+        }
+    }
+
+    /// Listen for the phone, asking it for `steps`.
+    fn pair(&mut self, steps: Steps) {
+        self.pairing = None;
+        if tvos_app::headless() {
+            self.url = demo::PAIR_URL.into();
             return;
         }
-        self.url.clear();
-        match setup::Page::serve(&self.device_name, |key| post(move |e| e.key(key))) {
-            Ok(Some(p)) => {
+        match Pairing::start(&self.device_name, steps, self.client_id.trim(), |m| post(move |e| e.paired(m))) {
+            Ok(p) => {
                 self.url = p.url().to_string();
-                self.setup_page = Some(p);
+                self.pairing = Some(p);
             }
-            Ok(None) => {}
-            Err(err) => log::error!("encore: the setup page: {err}"),
+            Err(err) => {
+                log::error!("encore: the phone's page: {err}");
+                self.url.clear();
+            }
+        }
+    }
+
+    fn unpair(&mut self) {
+        self.pairing = None;
+        self.url.clear();
+    }
+
+    /// What the phone sent.
+    fn paired(&mut self, m: pair::Message) {
+        if let Some(key) = m.key {
+            self.key(key);
+        }
+        if let Some(code) = m.code {
+            self.sign_in(code, m.client_id.filter(|c| !c.trim().is_empty()));
         }
     }
 
@@ -348,7 +365,9 @@ impl Encore {
             return;
         }
         self.changing_key = false;
-        self.setup_page = None;
+        if self.web_session.is_some() {
+            self.unpair();
+        }
         self.app.flash("Key saved", Tone::Success);
         self.ask(Ask::Key(key));
     }
@@ -497,17 +516,6 @@ impl Encore {
                 Ok(uri) => self.open(Page::detail(Item::from_uri(uri))),
                 Err(_) => self.run_search(&text),
             },
-            Input::ClientId => {
-                let client_id = text.trim().to_string();
-                if client_id.is_empty() {
-                    return;
-                }
-                if let Err(err) = self.app.local_storage().set(oauth::CLIENT_ID_KEY, client_id.as_bytes()) {
-                    log::warn!("encore: the client ID couldn't be saved: {err}");
-                }
-                self.client_id = client_id;
-                self.start_sign_in();
-            }
         }
     }
 
@@ -520,6 +528,7 @@ impl Encore {
 
     pub fn forget(&mut self) {
         self.confirm_forget = false;
+        self.unpair();
         self.app.flash("The account was forgotten", Tone::Info);
         self.recent = Library::default();
         self.catalog = Catalog::default();
@@ -556,53 +565,38 @@ impl Encore {
             self.app.flash("Signed out of Spotify", Tone::Info);
             return;
         }
-        if self.client_id.trim().is_empty() {
-            self.keyboard(
-                Input::ClientId,
-                TextRequest {
-                    title: "Spotify Web API client ID".into(),
-                    subtitle: "The public ID of your Encore app on Spotify for Developers".into(),
-                    max_len: 128,
-                    done_label: "Continue".into(),
-                    ..Default::default()
-                },
-            );
-            return;
+        if !self.pairing.as_ref().is_some_and(|p| p.steps().account) {
+            self.pair(Steps { key: false, account: true });
         }
-        self.start_sign_in();
+        self.open(Page::Account);
     }
 
-    fn start_sign_in(&mut self) {
-        match oauth::Flow::start(self.client_id.trim(), |code| post(move |e| e.oauth_code(code))) {
-            Ok(Some(flow)) => {
-                self.account_url = flow.authorization_url().to_string();
-                self.oauth_flow = Some(flow);
-                self.open(Page::Account);
+    /// The phone's sign-in code, for a session; with the client ID it was
+    /// asked with if the phone brought its own app.
+    fn sign_in(&mut self, code: String, client_id: Option<String>) {
+        let Some(verifier) = self.pairing.as_ref().map(|p| p.verifier().to_string()) else { return };
+        if let Some(id) = client_id {
+            if let Err(err) = self.app.local_storage().set(oauth::CLIENT_ID_KEY, id.as_bytes()) {
+                log::warn!("encore: the client ID couldn't be saved: {err}");
             }
-            Ok(None) => self.app.flash("Signing in needs the TV on your home network", Tone::Warning),
-            Err(err) => {
-                log::warn!("encore: Spotify sign-in couldn't start: {err}");
-                self.app.flash("Spotify sign-in couldn't start", Tone::Warning);
-            }
+            self.client_id = id;
         }
-    }
-
-    fn oauth_code(&mut self, code: oauth::OAuthCode) {
-        let Some(flow) = self.oauth_flow.take() else { return };
+        let client_id = self.client_id.trim().to_string();
         std::thread::spawn(move || {
-            let result = flow.exchange(&code);
-            post(move |e| {
-                e.pages.retain(|p| !matches!(p, Page::Account));
-                match result {
-                    Ok(session) => {
-                        e.save_web_session(session);
-                        e.app.flash("Signed in to Spotify", Tone::Success);
-                        e.load_catalog();
+            let result = oauth::exchange(&client_id, &verifier, &code);
+            post(move |e| match result {
+                Ok(session) => {
+                    e.pages.retain(|p| !matches!(p, Page::Account));
+                    if e.status != Status::NeedKey {
+                        e.unpair();
                     }
-                    Err(err) => {
-                        log::warn!("encore: Spotify sign-in failed: {err}");
-                        e.app.flash("Spotify sign-in failed", Tone::Warning);
-                    }
+                    e.save_web_session(session);
+                    e.app.flash("Signed in to Spotify", Tone::Success);
+                    e.load_catalog();
+                }
+                Err(err) => {
+                    log::warn!("encore: Spotify sign-in failed: {err}");
+                    e.app.flash("Spotify sign-in failed: try again from the phone", Tone::Warning);
                 }
             });
         });

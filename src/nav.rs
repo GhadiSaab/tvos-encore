@@ -389,8 +389,10 @@ impl Encore {
             Place::Queue => self.queue_action(a),
             Place::Account => {
                 if a == Action::Back {
-                    self.oauth_flow = None;
                     self.pages.pop();
+                    if self.status != Status::NeedKey {
+                        self.unpair();
+                    }
                 }
             }
         }
@@ -405,7 +407,7 @@ impl Encore {
             Action::Ok => self.type_key(),
             Action::Back if self.changing_key => {
                 self.changing_key = false;
-                self.setup_page = None;
+                self.unpair();
             }
             Action::Back => self.app.close(),
             _ => {}

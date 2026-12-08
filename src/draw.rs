@@ -76,7 +76,6 @@ pub struct View {
     up_next: List<Card>,
     /// What the QR codes say now.
     qr_url: String,
-    account_qr_url: String,
 }
 
 impl View {
@@ -90,7 +89,6 @@ impl View {
             page_buttons: List::new(),
             up_next: List::new(),
             qr_url: String::new(),
-            account_qr_url: String::new(),
         };
         ui.set_rows(v.rows.rc());
         ui.set_firsts(v.firsts.rc());
@@ -111,18 +109,16 @@ impl Encore {
         let ui = self.ui.clone_strong();
         ui.set_place(place as i32);
         ui.set_device_name(self.device_name.as_str().into());
+        ui.set_url(self.url.as_str().into());
         ui.set_setup_focus(0);
         self.draw_track();
-        match place {
-            Place::Setup => {
-                if self.view.qr_url != self.url {
-                    self.view.qr_url = self.url.clone();
-                    if let Some(img) = qr_image(&self.url) {
-                        ui.set_qr(img);
-                    }
-                }
-                ui.set_url(self.url.as_str().into());
+        if matches!(place, Place::Setup | Place::Account) && self.view.qr_url != self.url {
+            self.view.qr_url = self.url.clone();
+            if let Some(img) = qr_image(&self.url) {
+                ui.set_qr(img);
             }
+        }
+        match place {
             Place::Status => {
                 let (title, text, busy, action) = status_words(&self.status);
                 ui.set_status_title(title.into());
@@ -139,14 +135,7 @@ impl Encore {
                 }
             }
             Place::Queue => self.draw_queue(),
-            Place::Account => {
-                if self.view.account_qr_url != self.account_url {
-                    self.view.account_qr_url = self.account_url.clone();
-                    if let Some(qr) = qr_image(&self.account_url) {
-                        ui.set_account_qr(qr);
-                    }
-                }
-            }
+            Place::Setup | Place::Account => {}
         }
     }
 
@@ -471,7 +460,7 @@ fn qr_image(url: &str) -> Option<slint::Image> {
     if url.is_empty() {
         return None;
     }
-    let (n, modules) = tvos_encore::setup::qr(url)?;
+    let (n, modules) = tvos_encore::pair::qr(url)?;
     const SIDE: usize = 460;
     let mut buf = SharedPixelBuffer::<Rgb8Pixel>::new(SIDE as u32, SIDE as u32);
     let px = buf.make_mut_slice();

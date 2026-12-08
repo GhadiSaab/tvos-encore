@@ -17,6 +17,9 @@ use tvos_encore::spotify::{self, Catalog, Detail, Shelf};
 use tvos_encore::ws::News;
 
 /// What a connected Soloist says first, playing.
+/// The phone page's address, as a TV would show it (made up).
+pub const PAIR_URL: &str = "https://ghadisaab.github.io/tvos-encore/pair/#t=encore-5f0c2a9e81d34b7a6c15e2f0a1b2c3d4&k=Q2x1ZVNreUJsdWVTZWFCbHVlV2F0ZXJCbHVlUmF5MDE&d=Living+room&c=&p=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&need=key%2Caccount";
+
 const PLAYING: &str = r#"{
   "type": "playback_state", "status": "playing",
   "item": {"uri": "spotify:track:nightdrive", "entity_type": "track", "decorations": {
@@ -281,8 +284,7 @@ pub fn step(e: &mut Encore, name: &str) -> bool {
         "account-demo" => {
             e.status(running(Some(80)));
             feed(e, r#"{"type": "auth_state", "logged_in": true, "is_active": false, "device_name": "Living room"}"#);
-            e.account_url = "https://accounts.spotify.com/authorize?client_id=demo".into();
-            e.open(Page::Account);
+            e.spotify_account();
         }
         _ => {
             if let Some(link) = name.strip_prefix("type:") {

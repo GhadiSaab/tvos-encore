@@ -60,19 +60,25 @@ podcasts.
 
 ## Setting up
 
-Three things, once each:
+One QR code, scanned once, on Wi-Fi or mobile data:
 
-1. **Soloist's key** makes the TV a Spotify Connect speaker. Open Encore:
-   the TV shows a QR code. Scan it, and on
-   [Spotify for Developers](https://developer.spotify.com/dashboard) a
-   Premium account generates a **Spotify Soloist API Key**; paste it on the
-   page the code opens. Or type it with the remote.
-2. **Pick the TV once from a phone.** Soloist signs in through Spotify
+1. **Soloist's key** makes the TV a Spotify Connect speaker. Open Encore and
+   scan the code: the phone page opens your key on Spotify for Developers
+   (a Premium account generates one once), you tap **Copy**, come back and
+   tap **Paste** and **Send to the TV**. Or type it with the remote.
+2. **Sign in to Spotify**, on the same page, for Home's shelves, search and
+   your library. No password is typed on the TV. (Later: Settings >
+   Spotify account shows a code for just this step.)
+3. **Pick the TV once from a phone.** Soloist signs in through Spotify
    Connect: in Spotify, tap the devices icon and choose the TV. It keeps
    that session, so from then on everything can start from the remote.
-3. **Sign in to Spotify** (Home or Settings) for Home's shelves, search and
-   your library: scan the code and approve Encore on your phone. No
-   password is typed on the TV.
+
+The phone page lives on GitHub Pages (`docs/pair/`). What it sends back,
+the key or the sign-in code, goes through the public relay
+[ntfy.sh](https://ntfy.sh) on a random topic, sealed with AES-GCM under a
+key that only the QR code holds (after its `#`, which browsers never
+send). The relay sees only noise; the TV and the phone need not share a
+network.
 
 | The key | Signing in |
 | --- | --- |
@@ -83,8 +89,7 @@ Three things, once each:
 | ![Pick the TV once](docs/screenshots/pair.png) | ![Settings](docs/screenshots/settings.png) |
 
 With QEMU user networking, launch TV OS with `./test-spotify.sh` from the
-TV OS repository: it forwards setup to the host's LAN address and
-advertises the VM's Connect device there.
+TV OS repository: it advertises the VM's Connect device on the host's LAN.
 
 ### The Spotify Web API client
 
@@ -92,15 +97,17 @@ Search, the library and Home use Spotify's Web API with Authorization Code
 + PKCE. Releases embed Encore's public client ID (repository variable
 `ENCORE_SPOTIFY_CLIENT_ID`), so signing in is: Settings > Spotify account,
 scan the code, agree on the phone. The Spotify app is in Development Mode:
-only accounts added under User Management in its dashboard can sign in.
-A build without an ID asks for one once; register an app on Spotify for
-Developers with this redirect URI:
+only accounts added under User Management in its dashboard (five at most)
+can sign in. Anyone else taps **Use your own Spotify app** on the phone
+page: it walks them through making a free app of their own, named after
+them, and signs in with its client ID, which the TV then keeps. Any app
+needs this redirect URI:
 
 ```text
 https://ghadisaab.github.io/tvos-encore/oauth-callback/
 ```
 
-The page there hands the code back to the TV on your home network.
+That page hands the code back to the TV through the same sealed relay.
 
 Encore uses only what Spotify's Web API allows apps in Development Mode
 since February 2026: an artist's popular songs come from search, saving

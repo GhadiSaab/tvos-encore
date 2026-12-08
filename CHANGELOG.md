@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.3.7] - 2026-12-08
+
+- Setting up works from any network: the phone page moved to GitHub
+  Pages, and what it sends (the Soloist key, the sign-in) reaches the TV
+  through ntfy.sh, sealed with a key only the QR code holds. The TV no
+  longer serves a page on the home network.
+- One scan does it all: the page opens your Soloist key on Spotify, pastes
+  it with one tap, then signs you in to Spotify.
+- Not on the built-in app's list? The page walks you through your own free
+  Spotify app, named after you, and the TV keeps its client ID. The TV
+  never asks for a client ID with the remote any more.
+- The QR codes have bigger squares, easier to scan from the couch.
+
 ## [0.3.6] - 2026-12-08
 
 - Releases have Encore's Spotify client ID built in: signing in is only
@@ -115,3 +128,4 @@ A TV music app for Spotify, made for the remote.
 [0.3.4]: https://github.com/GhadiSaab/tvos-encore/releases/tag/v0.3.4
 [0.3.5]: https://github.com/GhadiSaab/tvos-encore/releases/tag/v0.3.5
 [0.3.6]: https://github.com/GhadiSaab/tvos-encore/releases/tag/v0.3.6
+[0.3.7]: https://github.com/GhadiSaab/tvos-encore/releases/tag/v0.3.7

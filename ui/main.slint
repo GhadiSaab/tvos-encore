@@ -607,7 +607,6 @@ export component EncoreWindow inherits Window {
     in property <string> page-note;
 
     // Sign in.
-    in property <image> account-qr;
 
     init => {
         Theme.reduce-motion = root.reduce-motion;
@@ -645,7 +644,7 @@ export component EncoreWindow inherits Window {
             y: 350px;
             width: 960px;
             text: root.url != ""
-                ? "Scan the code with your phone. On Spotify for Developers, a Premium account makes a Soloist key once: paste it on that page.\n\nThen anyone at home picks “" + root.device-name + "” in the Spotify app."
+                ? "Scan the code with your phone. It takes you to your Soloist key on Spotify (a Premium account makes one once), pastes it here, then signs you in.\n\nAfter that, anyone at home picks “" + root.device-name + "” in the Spotify app."
                 : "Make a Soloist key on Spotify for Developers with a Premium account, then type it here with the remote.";
         }
         ListRow {
@@ -695,10 +694,9 @@ export component EncoreWindow inherits Window {
             x: 1264px;
             y: 750px;
             width: 520px;
-            text: root.url;
+            text: "Wi-Fi or mobile data: any network works";
             color: Theme.text-3;
-            font-size: 20px;
-            wrap: char-wrap;
+            font-size: 22px;
             horizontal-alignment: center;
         }
     }
@@ -1434,7 +1432,7 @@ export component EncoreWindow inherits Window {
             x: 96px;
             y: 400px;
             width: 900px;
-            text: "Scan the code with your phone and approve Encore. Your playlists, albums, artists and podcasts come to the TV.\n\nNo password is typed here.";
+            text: "Scan the code with your phone and sign in to Spotify there. Your playlists, albums, artists and podcasts come to the TV.\n\nAny network works, and no password is typed on the TV.";
         }
         Rectangle {
             x: 1264px;
@@ -1451,7 +1449,7 @@ export component EncoreWindow inherits Window {
                 y: 30px;
                 width: 460px;
                 height: 460px;
-                source: root.account-qr;
+                source: root.qr;
                 image-rendering: pixelated;
             }
         }
