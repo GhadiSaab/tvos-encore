@@ -60,16 +60,20 @@ podcasts.
 
 ## Setting up
 
-One QR code, scanned once, on Wi-Fi or mobile data:
+One QR code, scanned once, on Wi-Fi or mobile data, and one Spotify
+site for everything:
 
 1. **Soloist's key** makes the TV a Spotify Connect speaker. Open Encore and
    scan the code: the phone page opens your key on Spotify for Developers
    (a Premium account generates one once), you tap **Copy**, come back and
    tap **Paste** and **Send to the TV**. Or type it with the remote.
-2. **Sign in to Spotify**, on the same page, for Home's shelves, search and
-   your library. No password is typed on the TV. (Later: Settings >
+2. **Your Spotify app**, on the same page and the same Spotify site: the
+   page walks you through making a free app named after you (copy buttons
+   for every field) and sends its client ID to the TV, which keeps it.
+3. **Sign in to Spotify**, still on that page, for Home's shelves, search
+   and your library. No password is typed on the TV. (Later: Settings >
    Spotify account shows a code for just this step.)
-3. **Pick the TV once from a phone.** Soloist signs in through Spotify
+4. **Pick the TV once from a phone.** Soloist signs in through Spotify
    Connect: in Spotify, tap the devices icon and choose the TV. It keeps
    that session, so from then on everything can start from the remote.
 
@@ -94,14 +98,11 @@ TV OS repository: it advertises the VM's Connect device on the host's LAN.
 ### The Spotify Web API client
 
 Search, the library and Home use Spotify's Web API with Authorization Code
-+ PKCE. Releases embed Encore's public client ID (repository variable
-`ENCORE_SPOTIFY_CLIENT_ID`), so signing in is: Settings > Spotify account,
-scan the code, agree on the phone. The Spotify app is in Development Mode:
-only accounts added under User Management in its dashboard (five at most)
-can sign in. Anyone else taps **Use your own Spotify app** on the phone
-page: it walks them through making a free app of their own, named after
-them, and signs in with its client ID, which the TV then keeps. Any app
-needs this redirect URI:
++ PKCE. Encore has no client ID of its own: each household makes its own
+free app on Spotify for Developers (step 2 above), so nobody waits on
+anyone's list, and no secret is involved (PKCE needs none). Spotify allows
+a Development Mode app its owner and up to five accounts added under
+**User Management**. Any app needs this redirect URI:
 
 ```text
 https://ghadisaab.github.io/tvos-encore/oauth-callback/
@@ -178,8 +179,8 @@ instead of downloading one.
 
 `cargo run --example pair` runs the phone setup without TV OS: it prints
 the QR code in the terminal and signs in for real. With no
-`--client-id`, the phone page shows what a build without one shows: the
-guide to your own Spotify app. `--key` asks for a Soloist key too (it is
+`--client-id`, the phone page shows what a new TV shows: the guide to
+making your Spotify app. `--key` asks for a Soloist key too (it is
 only counted, never shown).
 
 ## License

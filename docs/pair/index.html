@@ -41,8 +41,8 @@
   <p class="lead" id="lead">Two steps, a minute each. This works on Wi-Fi or mobile data.</p>
 
   <section id="key" hidden>
-    <h2><span class="n">1</span>Your Soloist key</h2>
-    <p>Spotify gives each Premium account one key for speakers like this TV. You only do this once.</p>
+    <h2><span class="n"></span>Your Soloist key</h2>
+    <p>Spotify gives each Premium account one key for speakers like this TV.</p>
     <a class="button secondary" href="https://developer.spotify.com/dashboard/soloist" target="_blank" rel="noreferrer">Open my key on Spotify ↗</a>
     <p>Log in, tap <b>Generate</b> if there's no key yet, then <b>Copy</b> and come back here.</p>
     <div class="field">
@@ -54,32 +54,36 @@
     <p class="ok" id="key-ok" hidden></p>
   </section>
 
+  <section id="app" hidden>
+    <h2><span class="n"></span>Your Spotify app</h2>
+    <p>The TV reads your playlists and library through a small app you make on the same Spotify site. It's free and takes a minute.</p>
+    <ol>
+      <li>Your name, for the app's name:
+        <div class="field"><input id="own-name" autocomplete="given-name" placeholder="Your name"></div></li>
+      <li><a href="https://developer.spotify.com/dashboard/create" target="_blank" rel="noreferrer">Open Create app on Spotify ↗</a></li>
+      <li>Copy each of these into its box:
+        <div>App name</div><div class="copy"><code id="own-app-name">Encore</code><button class="secondary" data-copy="own-app-name">Copy</button></div>
+        <div>App description</div><div class="copy"><code id="own-desc">Spotify on my TV</code><button class="secondary" data-copy="own-desc">Copy</button></div>
+        <div>Redirect URI, then tap <b>Add</b></div><div class="copy"><code id="own-redirect">https://ghadisaab.github.io/tvos-encore/oauth-callback/</code><button class="secondary" data-copy="own-redirect">Copy</button></div></li>
+      <li>Tick <b>Web API</b> and the terms, then <b>Save</b>.</li>
+      <li>Copy the <b>Client ID</b> at the top of your new app's page:
+        <div class="field">
+          <input id="own-id" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Client ID">
+          <button class="secondary" data-paste="own-id">Paste</button>
+        </div></li>
+    </ol>
+    <button class="primary" id="app-send">Use this app</button>
+    <p class="err" id="app-err" hidden></p>
+    <p class="ok" id="app-ok" hidden></p>
+  </section>
+
   <section id="account" hidden>
-    <h2><span class="n" id="account-n">2</span>Sign in to Spotify</h2>
+    <h2><span class="n"></span>Sign in to Spotify</h2>
     <p>Brings your playlists, albums and library to the TV. Your password stays with Spotify.</p>
-    <div id="builtin">
-      <button class="primary" id="sign-in">Sign in to Spotify</button>
-      <button class="link" id="show-own">Spotify says you can't sign in? Use your own Spotify app</button>
-    </div>
-    <div id="own" hidden>
-      <p>Your own free Spotify app lets your account sign in. It takes a minute, once:</p>
-      <ol>
-        <li>Your name, for the app's name:
-          <div class="field"><input id="own-name" autocomplete="given-name" placeholder="Your name"></div></li>
-        <li><a href="https://developer.spotify.com/dashboard/create" target="_blank" rel="noreferrer">Open Create app on Spotify ↗</a> and log in.</li>
-        <li>Copy each of these into its box:
-          <div>App name</div><div class="copy"><code id="own-app-name">Encore</code><button class="secondary" data-copy="own-app-name">Copy</button></div>
-          <div>App description</div><div class="copy"><code id="own-desc">Spotify on my TV</code><button class="secondary" data-copy="own-desc">Copy</button></div>
-          <div>Redirect URI (then tap Add)</div><div class="copy"><code id="own-redirect">https://ghadisaab.github.io/tvos-encore/oauth-callback/</code><button class="secondary" data-copy="own-redirect">Copy</button></div></li>
-        <li>Tick <b>Web API</b> and the terms, then <b>Save</b>.</li>
-        <li>Copy the <b>Client ID</b> at the top of your new app's page:
-          <div class="field">
-            <input id="own-id" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Client ID">
-            <button class="secondary" data-paste="own-id">Paste</button>
-          </div></li>
-      </ol>
-      <button class="primary" id="own-sign-in">Sign in to Spotify</button>
-    </div>
+    <button class="primary" id="sign-in">Sign in to Spotify</button>
+    <p id="sign-in-wait">First add your Spotify app above.</p>
+    <p>If Spotify says the app isn't for you, open your app on Spotify, then <b>User Management</b>, and add your Spotify email.</p>
+    <button class="link" id="other-app" hidden>Use a different Spotify app</button>
     <p class="err" id="account-err" hidden></p>
   </section>
 
@@ -106,6 +110,7 @@
   // The secrets leave the address bar (and the history) at once.
   history.replaceState(null, "", location.pathname);
 
+  let clientId = pairing.c;
   if (!/^encore-[0-9a-f]{32}$/.test(pairing.t) || !pairing.k) {
     $("nothing").hidden = false;
     $("lead").hidden = true;
@@ -113,9 +118,18 @@
     $("title").textContent = `Spotify on ${device}`;
     $("key").hidden = !need.includes("key");
     $("account").hidden = !need.includes("account");
-    $("account-n").textContent = need.includes("key") ? "2" : "1";
-    if (!need.includes("key")) $("lead").textContent = "One step. This works on Wi-Fi or mobile data.";
-    if (!pairing.c) { $("builtin").hidden = true; $("own").hidden = false; }
+    $("app").hidden = !need.includes("account") || !!clientId;
+    $("other-app").hidden = !clientId;
+    steps();
+  }
+
+  // Number the steps shown; Sign in waits for an app.
+  function steps() {
+    const shown = ["key", "app", "account"].filter(id => !$(id).hidden);
+    shown.forEach((id, i) => $(id).querySelector(".n").textContent = i + 1);
+    $("lead").textContent = `${["", "One step", "Two steps", "Three steps"][shown.length]}, on Wi-Fi or mobile data.`;
+    $("sign-in").disabled = !clientId;
+    $("sign-in-wait").hidden = !!clientId;
   }
 
   document.querySelectorAll("[data-paste]").forEach(b => b.addEventListener("click", async () => {
@@ -129,7 +143,7 @@
     const name = e.target.value.trim();
     $("own-app-name").textContent = name ? `Encore – ${name}` : "Encore";
   });
-  $("show-own").addEventListener("click", () => { $("builtin").hidden = true; $("own").hidden = false; });
+  $("other-app").addEventListener("click", () => { $("app").hidden = false; $("other-app").hidden = true; steps(); });
 
   $("key-send").addEventListener("click", async () => {
     const key = $("key-input").value.trim();
@@ -156,12 +170,25 @@
       .forEach(([k, v]) => u.searchParams.set(k, v));
     location.href = u.href;
   }
-  $("sign-in").addEventListener("click", () => signIn(pairing.c, false));
-  $("own-sign-in").addEventListener("click", () => {
+  $("app-send").addEventListener("click", async () => {
     const id = $("own-id").value.trim();
-    if (!/^[0-9a-f]{32}$/i.test(id)) return show($("account-err"), "A Client ID is 32 letters and digits, at the top of your app's page.");
-    show($("account-err"), "");
-    signIn(id, true);
+    show($("app-err"), "");
+    if (!/^[0-9a-f]{32}$/i.test(id)) return show($("app-err"), "A Client ID is 32 letters and digits, at the top of your app's page.");
+    $("app-send").disabled = true;
+    try {
+      await sendToTv(pairing, { client_id: id });
+      clientId = pairing.c = id;
+      savePairing(pairing);
+      $("app").classList.add("done");
+      $("app-send").hidden = true;
+      show($("app-ok"), `✓ ${device} uses your app.`);
+      steps();
+    } catch (e) {
+      show($("app-err"), `It didn't reach the TV: ${e.message} Try again.`);
+    } finally {
+      $("app-send").disabled = false;
+    }
   });
+  $("sign-in").addEventListener("click", () => signIn(clientId, clientId !== pairing.c));
 </script>
 </html>

@@ -152,12 +152,7 @@ fn main() {
     let device_name = store.get_string("device-name").ok().flatten().filter(|n| !n.trim().is_empty()).unwrap_or_else(default_name);
     let recent = store.get_json::<Library>(catalog::RECENT_KEY).ok().flatten().unwrap_or_default();
     let history = store.get_json::<Vec<String>>(SEARCHES_KEY).ok().flatten().unwrap_or_default();
-    let client_id = store
-        .get_string(oauth::CLIENT_ID_KEY)
-        .ok()
-        .flatten()
-        .filter(|id| !id.trim().is_empty())
-        .unwrap_or_else(|| option_env!("ENCORE_SPOTIFY_CLIENT_ID").unwrap_or_default().into());
+    let client_id = store.get_string(oauth::CLIENT_ID_KEY).ok().flatten().filter(|id| !id.trim().is_empty()).unwrap_or_default();
     let web_session = store.get_json::<oauth::Session>(oauth::SESSION_KEY).unwrap_or_else(|err| {
         log::warn!("encore: the Spotify account couldn't be read: {err}");
         None
@@ -353,8 +348,11 @@ impl Encore {
         if let Some(key) = m.key {
             self.key(key);
         }
+        if let Some(id) = m.client_id.map(|c| c.trim().to_string()).filter(|c| !c.is_empty()) {
+            self.save_client_id(id);
+        }
         if let Some(code) = m.code {
-            self.sign_in(code, m.client_id.filter(|c| !c.trim().is_empty()));
+            self.sign_in(code);
         }
     }
 
@@ -540,7 +538,8 @@ impl Encore {
         self.on_bar = true;
         self.bar_focus = 0;
         let store = self.app.local_storage();
-        for key in [catalog::RECENT_KEY, oauth::SESSION_KEY, SEARCHES_KEY] {
+        self.client_id.clear();
+        for key in [catalog::RECENT_KEY, oauth::SESSION_KEY, oauth::CLIENT_ID_KEY, SEARCHES_KEY] {
             if let Err(err) = store.remove(key) {
                 log::warn!("encore: {key} couldn't be removed: {err}");
             }
@@ -571,16 +570,21 @@ impl Encore {
         self.open(Page::Account);
     }
 
-    /// The phone's sign-in code, for a session; with the client ID it was
-    /// asked with if the phone brought its own app.
-    fn sign_in(&mut self, code: String, client_id: Option<String>) {
-        let Some(verifier) = self.pairing.as_ref().map(|p| p.verifier().to_string()) else { return };
-        if let Some(id) = client_id {
-            if let Err(err) = self.app.local_storage().set(oauth::CLIENT_ID_KEY, id.as_bytes()) {
-                log::warn!("encore: the client ID couldn't be saved: {err}");
-            }
-            self.client_id = id;
+    /// The user's own Spotify app, from the phone: kept for signing in
+    /// again later.
+    fn save_client_id(&mut self, id: String) {
+        if id == self.client_id {
+            return;
         }
+        if let Err(err) = self.app.local_storage().set(oauth::CLIENT_ID_KEY, id.as_bytes()) {
+            log::warn!("encore: the client ID couldn't be saved: {err}");
+        }
+        self.client_id = id;
+    }
+
+    /// The phone's sign-in code, for a session.
+    fn sign_in(&mut self, code: String) {
+        let Some(verifier) = self.pairing.as_ref().map(|p| p.verifier().to_string()) else { return };
         let client_id = self.client_id.trim().to_string();
         std::thread::spawn(move || {
             let result = oauth::exchange(&client_id, &verifier, &code);

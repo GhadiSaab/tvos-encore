@@ -1,10 +1,10 @@
 //! Encore's phone setup, run from a terminal instead of a TV: the same QR
 //! code, the same relay, a real Spotify sign-in. Handy to try the phone
-//! page without TV OS, for instance as a build with no client ID sees it.
+//! page without TV OS, as a TV that has no Spotify app yet sees it.
 //!
-//!   cargo run --example pair                  no client ID: the phone walks
-//!                                             you through your own app
-//!   cargo run --example pair -- --client-id ID
+//!   cargo run --example pair                  a new TV: the phone walks you
+//!                                             through making your app
+//!   cargo run --example pair -- --client-id ID   a TV that has one
 //!   cargo run --example pair -- --key         ask for a Soloist key too
 //!
 //! A key is only counted, never shown or kept.
@@ -15,7 +15,7 @@ use tvos_encore::pair::{self, Pairing, Steps};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let client_id = args.windows(2).find(|w| w[0] == "--client-id").map(|w| w[1].clone()).unwrap_or_default();
+    let mut client_id = args.windows(2).find(|w| w[0] == "--client-id").map(|w| w[1].clone()).unwrap_or_default();
     let steps = Steps { key: args.iter().any(|a| a == "--key"), account: true };
     let (tx, rx) = mpsc::channel();
     let pairing = Pairing::start("this computer", steps, &client_id, move |m| {
@@ -23,14 +23,18 @@ fn main() {
     })
     .expect("the pairing relay");
     print_qr(pairing.url());
-    println!("Scan it with your phone (any network). {}", if client_id.is_empty() { "No client ID: the page shows the own-app guide." } else { "" });
+    println!("Scan it with your phone (any network). {}", if client_id.is_empty() { "No app yet: the page shows how to make one." } else { "" });
     for m in rx {
         if let Some(key) = m.key {
             println!("✓ a Soloist key arrived ({} characters, not shown)", key.len());
         }
+        if let Some(id) = m.client_id.filter(|c| !c.is_empty()) {
+            println!("✓ your app's client ID arrived: {id}");
+            client_id = id;
+        }
         if let Some(code) = m.code {
-            let id = m.client_id.clone().unwrap_or_else(|| client_id.clone());
-            println!("✓ a sign-in code arrived{}", if m.client_id.is_some() { format!(", for the phone's own app {id}") } else { String::new() });
+            let id = client_id.clone();
+            println!("✓ a sign-in code arrived");
             match oauth::exchange(&id, pairing.verifier(), &code) {
                 Ok(session) => {
                     println!("✓ signed in as {}", who(&session.access_token));

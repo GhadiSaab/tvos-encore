@@ -4359,7 +4359,7 @@ dependencies = [
 
 [[package]]
 name = "tvos-encore"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",

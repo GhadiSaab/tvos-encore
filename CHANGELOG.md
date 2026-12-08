@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.8] - 2026-12-08
+
+- Each household uses its own Spotify app: Encore no longer has a built-in
+  client ID. The phone page now has three steps on the same Spotify site,
+  the Soloist key, your app (made in a minute with copy buttons, named
+  after you) and the sign-in. The TV keeps the app's client ID, and
+  forgets it with the rest of the account.
+
 ## [0.3.7] - 2026-12-08
 
 - Setting up works from any network: the phone page moved to GitHub
@@ -129,3 +137,4 @@ A TV music app for Spotify, made for the remote.
 [0.3.5]: https://github.com/GhadiSaab/tvos-encore/releases/tag/v0.3.5
 [0.3.6]: https://github.com/GhadiSaab/tvos-encore/releases/tag/v0.3.6
 [0.3.7]: https://github.com/GhadiSaab/tvos-encore/releases/tag/v0.3.7
+[0.3.8]: https://github.com/GhadiSaab/tvos-encore/releases/tag/v0.3.8

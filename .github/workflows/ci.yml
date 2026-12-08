@@ -4,12 +4,6 @@ on:
   push:
     branches: [main]
   pull_request:
-  workflow_dispatch:
-    inputs:
-      no_client_id:
-        description: Package without the built-in Spotify client ID (to try what such a build does)
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -20,7 +14,6 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  ENCORE_SPOTIFY_CLIENT_ID: ${{ vars.ENCORE_SPOTIFY_CLIENT_ID }}
 
 jobs:
   check:
@@ -58,8 +51,6 @@ jobs:
   package:
     name: Package (x86-64)
     runs-on: ubuntu-24.04
-    env:
-      ENCORE_SPOTIFY_CLIENT_ID: ${{ inputs.no_client_id && '' || vars.ENCORE_SPOTIFY_CLIENT_ID }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable

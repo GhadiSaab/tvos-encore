@@ -12,7 +12,6 @@ permissions:
   contents: write
 
 env:
-  ENCORE_SPOTIFY_CLIENT_ID: ${{ vars.ENCORE_SPOTIFY_CLIENT_ID }}
 
 jobs:
   release:
