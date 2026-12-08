@@ -89,13 +89,18 @@ fn soloist_plays_through_the_bridge() {
         }
 
         // A short real-time target fits; then Soloist waits until it is sent.
+        // Corked while it is checked: Encore's side here reads at once (a
+        // TV reads at the music's pace), so the bridge would otherwise send
+        // it all before the room is looked at.
         let room = pa_stream_writable_size(s);
         assert_eq!(room, 44_100 / 5 * 8);
+        wait_op(m, pa_stream_cork(s, 1, Some(success), m as *mut c_void));
         let samples: Vec<f32> = (0..room / 4).map(|i| if i % 2 == 0 { 0.5 } else { -0.5 }).collect();
         assert_eq!(pa_stream_write(s, samples.as_ptr() as *const c_void, room, None, 0, 0), 0);
-        assert!(pa_stream_writable_size(s) < room);
+        assert_eq!(pa_stream_writable_size(s), 0, "full until it is sent");
         let t = &*pa_stream_get_timing_info(s);
         assert_eq!(t.write_index, room as i64);
+        wait_op(m, pa_stream_cork(s, 0, Some(success), m as *mut c_void));
 
         // Half volume: an eighth of the amplitude (PulseAudio's cubic curve).
         let mut v = pa_cvolume { channels: 0, values: [0; 32] };
@@ -127,7 +132,7 @@ fn soloist_plays_through_the_bridge() {
     }
 
     // What Encore got: the start, the samples as S16, the quiet ones at an
-    // eighth, then (in the order asked) the cork, the flush and the end.
+    // eighth, then (in the order asked) the corks, the flush and the end.
     let mut frames = Vec::new();
     while let Ok(f) = rx.recv_timeout(Duration::from_secs(2)) {
         let end = f == Frame::End;
@@ -141,7 +146,7 @@ fn soloist_plays_through_the_bridge() {
     let first = i16::from_le_bytes([pcm[0], pcm[1]]);
     assert_eq!(first, 16384);
     let controls: Vec<&Frame> = frames.iter().filter(|f| !matches!(f, Frame::Pcm(_) | Frame::Start { .. })).collect();
-    assert_eq!(controls, [&Frame::Cork(true), &Frame::Cork(false), &Frame::Flush, &Frame::End]);
+    assert_eq!(controls, [&Frame::Cork(true), &Frame::Cork(false), &Frame::Cork(true), &Frame::Cork(false), &Frame::Flush, &Frame::End]);
     if pcm.len() > 44_100 * 2 {
         // The quiet frame was sent before the flush dropped anything.
         let last = i16::from_le_bytes([pcm[pcm.len() - 2], pcm[pcm.len() - 1]]);
