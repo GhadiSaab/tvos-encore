@@ -422,8 +422,10 @@ impl Api {
     }
 
     fn get<T: for<'de> Deserialize<'de>>(&self, url: &str) -> Result<T, String> {
-        let bytes =
-            self.http.get(url, &vec![("Authorization".into(), format!("Bearer {}", self.session.access_token))], LIMIT).map_err(|err| err.to_string())?;
+        let bytes = self.http.get(url, &vec![("Authorization".into(), format!("Bearer {}", self.session.access_token))], LIMIT).map_err(|err| match err {
+            tvos_http::Error::Status(403) => NOT_LISTED.to_string(),
+            err => err.to_string(),
+        })?;
         serde_json::from_slice(&bytes).map_err(|err| format!("Spotify catalog: {err}"))
     }
 
@@ -441,6 +443,10 @@ impl Api {
         }
     }
 }
+
+/// Spotify refused to read this account's music (403): in Development Mode,
+/// the account isn't under the app's User Management.
+pub const NOT_LISTED: &str = "Spotify answered 403: the account isn't under the app's User Management";
 
 /// What to start playing, and where in it.
 #[derive(Debug, Clone, PartialEq)]

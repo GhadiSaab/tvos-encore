@@ -219,6 +219,13 @@ pub fn step(e: &mut Encore, name: &str) -> bool {
             feed(e, r#"{"type": "auth_state", "logged_in": true, "is_active": false, "device_name": "Living room"}"#);
             e.search.history = vec!["night drive".into(), "lo-fi beats".into(), "Mira".into(), "podcasts about design".into()];
         }
+        // Signed in with an account the household's app doesn't list:
+        // Spotify refuses its music (403).
+        "not-listed-demo" => {
+            step(e, "home-demo");
+            e.catalog = Default::default();
+            e.catalog_error = crate::catalog_error(tvos_encore::spotify::NOT_LISTED).into();
+        }
         // A phone picked it: a track plays, with what comes next.
         "playing-demo" | "expiring-demo" => {
             step(e, "home-demo");

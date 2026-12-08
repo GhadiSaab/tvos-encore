@@ -194,6 +194,13 @@ fn settings_rename_sign_in_and_forget_after_asking() {
 }
 
 #[test]
+fn an_account_spotify_refuses_is_told_to_add_it_under_user_management() {
+    let (p, log) = render("not-listed", "not-listed-demo");
+    assert!(!log.contains("panicked"), "{log}");
+    assert_eq!(pixel(&p, 760, 50), FOCUS, "Home's tab");
+}
+
+#[test]
 fn trouble_is_said_with_a_way_out() {
     let (p, log) = render("failed", "failed-demo");
     assert_eq!(pixel(&p, 400, 660), FOCUS, "Try again");

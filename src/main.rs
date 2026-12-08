@@ -659,7 +659,7 @@ impl Encore {
                     }
                     Err(err) => {
                         log::warn!("encore: your music couldn't load: {err}");
-                        e.catalog_error = "Your music couldn't load. Check the TV's connection, then open Home again.".into();
+                        e.catalog_error = catalog_error(&err).into();
                     }
                 }
             },
@@ -814,6 +814,16 @@ impl Encore {
 
     pub fn now(&self) -> f64 {
         self.now_ms.unwrap_or_else(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs_f64() * 1000.0)
+    }
+}
+
+/// Why Home and Library are empty, for the viewer: an account Spotify
+/// won't let use the household's app says how to fix it.
+pub fn catalog_error(err: &str) -> &'static str {
+    if err == spotify::NOT_LISTED {
+        "Spotify won't let this account use your Spotify app yet. On Spotify for Developers, open your app, Settings, User Management, add this account's email, then sign in again."
+    } else {
+        "Your music couldn't load. Check the TV's connection, then open Home again."
     }
 }
 
