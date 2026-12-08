@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.4.0] - 2026-12-08
+
+- Setting up stays on the TV until it's done: the four steps (the
+  Soloist key, your Spotify app, signing in, picking the TV in Spotify)
+  are listed and ticked off as each arrives from the phone, instead of
+  Home opening after the key as if that were all. Once the phone's part is
+  done the TV shows how to pick it in Spotify, then that you're all set.
+  **Finish later** (or Back) leaves the rest for Home's cards.
+- No "Key saved" or "Signed in" toasts while setting up: the steps say so.
+- The search field spans the page, quieter at rest; focused, it lifts like
+  everything else and says what OK does.
+
 ## [0.3.9] - 2026-12-08
 
 - The phone page has a step for User Management: Spotify only lets the

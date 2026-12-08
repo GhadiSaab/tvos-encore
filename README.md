@@ -61,7 +61,9 @@ podcasts.
 ## Setting up
 
 One QR code, scanned once, on Wi-Fi or mobile data, and one Spotify
-site for everything:
+site for everything. The TV lists the four steps and ticks each one off
+as it arrives from the phone; it stays on them until the last is done (or
+you choose **Finish later**), so nobody takes the first tick for the end:
 
 1. **Soloist's key** makes the TV a Spotify Connect speaker. Open Encore and
    scan the code: the phone page opens your key on Spotify for Developers
@@ -74,8 +76,10 @@ site for everything:
    and your library. No password is typed on the TV. (Later: Settings >
    Spotify account shows a code for just this step.)
 4. **Pick the TV once from a phone.** Soloist signs in through Spotify
-   Connect: in Spotify, tap the devices icon and choose the TV. It keeps
-   that session, so from then on everything can start from the remote.
+   Connect: in Spotify, tap the devices icon and choose the TV. It's the
+   only way Spotify lets Soloist sign in (step 3 is for Encore's screens,
+   not the player). It keeps that session, so from then on everything can
+   start from the remote.
 
 The phone page lives on GitHub Pages (`docs/pair/`). What it sends back,
 the key or the sign-in code, goes through the public relay
@@ -84,16 +88,22 @@ key that only the QR code holds (after its `#`, which browsers never
 send). The relay sees only noise; the TV and the phone need not share a
 network.
 
-| The key | Signing in |
+| The code | The key is in, the rest to go |
 | --- | --- |
-| ![Setting up](docs/screenshots/setup.png) | ![Sign in to Spotify](docs/screenshots/account.png) |
+| ![Setting up](docs/screenshots/setup.png) | ![The steps ticked off](docs/screenshots/setup-key.png) |
+
+| The last step: pick the TV | Signing in again later |
+| --- | --- |
+| ![Pick the TV in Spotify](docs/screenshots/setup-pick.png) | ![Sign in to Spotify](docs/screenshots/account.png) |
 
 | Before the first pick | Settings |
 | --- | --- |
 | ![Pick the TV once](docs/screenshots/pair.png) | ![Settings](docs/screenshots/settings.png) |
 
-With QEMU user networking, launch TV OS with `./test-spotify.sh` from the
-TV OS repository: it advertises the VM's Connect device on the host's LAN.
+In TV OS's virtual machine, phones see the TV when the host has Python's
+zeroconf: `run-qemu.sh` advertises the VM's Spotify Connect speaker on
+the host's network
+([RichardDorian/tvos#64](https://github.com/RichardDorian/tvos/pull/64)).
 
 ### The Spotify Web API client
 
