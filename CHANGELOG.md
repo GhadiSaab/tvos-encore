@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.3.6] - 2026-12-08
+
+- Releases have Encore's Spotify client ID built in: signing in is only
+  scanning the code and agreeing on the phone, no ID to type.
+
 ## [0.3.5] - 2026-12-08
 
 - Shelves keep only the tiles that show, and one more each side, in the
@@ -109,3 +114,4 @@ A TV music app for Spotify, made for the remote.
 [0.3.3]: https://github.com/GhadiSaab/tvos-encore/releases/tag/v0.3.3
 [0.3.4]: https://github.com/GhadiSaab/tvos-encore/releases/tag/v0.3.4
 [0.3.5]: https://github.com/GhadiSaab/tvos-encore/releases/tag/v0.3.5
+[0.3.6]: https://github.com/GhadiSaab/tvos-encore/releases/tag/v0.3.6

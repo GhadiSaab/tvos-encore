@@ -89,10 +89,12 @@ advertises the VM's Connect device there.
 ### The Spotify Web API client
 
 Search, the library and Home use Spotify's Web API with Authorization Code
-+ PKCE. A release embeds a public client ID from the repository variable
-`ENCORE_SPOTIFY_CLIENT_ID`; without one, Encore asks for it once (Settings
-> Spotify account). Register an app on Spotify for Developers with this
-redirect URI:
++ PKCE. Releases embed Encore's public client ID (repository variable
+`ENCORE_SPOTIFY_CLIENT_ID`), so signing in is: Settings > Spotify account,
+scan the code, agree on the phone. The Spotify app is in Development Mode:
+only accounts added under User Management in its dashboard can sign in.
+A build without an ID asks for one once; register an app on Spotify for
+Developers with this redirect URI:
 
 ```text
 https://ghadisaab.github.io/tvos-encore/oauth-callback/
