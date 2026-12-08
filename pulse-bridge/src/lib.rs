@@ -187,12 +187,31 @@ type Which = fn(&pa_stream) -> &Slot;
 
 // --- The threaded main loop -------------------------------------------------
 
+/// The main loop's work, shared with the threads that post to it (a
+/// stream's sender may outlive the loop: what it posts then is dropped).
+#[derive(Default)]
+struct Jobs {
+    queue: Mutex<VecDeque<Job>>,
+    wake: Condvar,
+    running: AtomicBool,
+}
+
+impl Jobs {
+    fn post(&self, job: Job) {
+        self.queue.lock().unwrap().push_back(job);
+        self.wake.notify_all();
+    }
+}
+
+/// `m`'s jobs; `m` must be a live main loop.
+unsafe fn jobs_of<'a>(m: *mut pa_threaded_mainloop) -> &'a Arc<Jobs> {
+    &(*m).jobs
+}
+
 pub struct pa_threaded_mainloop {
     mutex: UnsafeCell<libc::pthread_mutex_t>,
     cond: UnsafeCell<libc::pthread_cond_t>,
-    jobs: Mutex<VecDeque<Job>>,
-    wake: Condvar,
-    running: AtomicBool,
+    jobs: Arc<Jobs>,
     thread: Mutex<Option<JoinHandle<()>>>,
     /// What `get_api` hands out: PulseAudio's `pa_mainloop_api`, whose first
     /// field is its userdata; the rest is never called by Soloist.
@@ -204,9 +223,7 @@ pub unsafe extern "C" fn pa_threaded_mainloop_new() -> *mut pa_threaded_mainloop
     let m = Box::into_raw(Box::new(pa_threaded_mainloop {
         mutex: UnsafeCell::new(std::mem::zeroed()),
         cond: UnsafeCell::new(std::mem::zeroed()),
-        jobs: Mutex::new(VecDeque::new()),
-        wake: Condvar::new(),
-        running: AtomicBool::new(false),
+        jobs: Arc::default(),
         thread: Mutex::new(None),
         api: Box::new([0; 16]),
     }));
@@ -222,7 +239,7 @@ pub unsafe extern "C" fn pa_threaded_mainloop_new() -> *mut pa_threaded_mainloop
 
 #[no_mangle]
 pub unsafe extern "C" fn pa_threaded_mainloop_start(m: *mut pa_threaded_mainloop) -> c_int {
-    if m.is_null() || (*m).running.swap(true, Ordering::SeqCst) {
+    if m.is_null() || jobs_of(m).running.swap(true, Ordering::SeqCst) {
         return -1;
     }
     let p = P(m);
@@ -236,7 +253,7 @@ pub unsafe extern "C" fn pa_threaded_mainloop_start(m: *mut pa_threaded_mainloop
             0
         }
         Err(_) => {
-            (*m).running.store(false, Ordering::SeqCst);
+            jobs_of(m).running.store(false, Ordering::SeqCst);
             -1
         }
     }
@@ -244,13 +261,14 @@ pub unsafe extern "C" fn pa_threaded_mainloop_start(m: *mut pa_threaded_mainloop
 
 unsafe fn run_loop(m: *mut pa_threaded_mainloop) {
     let m = &*m;
+    let j = &m.jobs;
     loop {
         let jobs: Vec<Job> = {
-            let mut q = m.jobs.lock().unwrap();
-            while q.is_empty() && m.running.load(Ordering::SeqCst) {
-                q = m.wake.wait(q).unwrap();
+            let mut q = j.queue.lock().unwrap();
+            while q.is_empty() && j.running.load(Ordering::SeqCst) {
+                q = j.wake.wait(q).unwrap();
             }
-            if !m.running.load(Ordering::SeqCst) {
+            if !j.running.load(Ordering::SeqCst) {
                 return;
             }
             q.drain(..).collect()
@@ -268,8 +286,7 @@ unsafe fn post(m: *mut pa_threaded_mainloop, job: Job) {
     if m.is_null() {
         return;
     }
-    (*m).jobs.lock().unwrap().push_back(job);
-    (*m).wake.notify_all();
+    jobs_of(m).post(job);
 }
 
 #[no_mangle]
@@ -278,10 +295,10 @@ pub unsafe extern "C" fn pa_threaded_mainloop_stop(m: *mut pa_threaded_mainloop)
         return;
     }
     {
-        let _q = (*m).jobs.lock().unwrap();
-        (*m).running.store(false, Ordering::SeqCst);
+        let _q = jobs_of(m).queue.lock().unwrap();
+        jobs_of(m).running.store(false, Ordering::SeqCst);
     }
-    (*m).wake.notify_all();
+    jobs_of(m).wake.notify_all();
     let t = (*m).thread.lock().unwrap().take();
     if let Some(t) = t {
         if t.thread().id() != std::thread::current().id() {
@@ -853,16 +870,16 @@ pub unsafe extern "C" fn pa_stream_connect_playback(
             eprintln!("Encore PulseAudio: sample format: {} (PulseAudio), {} Hz, {} channels", spec.format, spec.rate, spec.channels);
             // The sending thread holds a reference until it ends.
             let held = stream_ref(s);
-            let ml = P(ml);
+            let jobs = jobs_of(ml).clone();
             std::thread::Builder::new()
                 .name("pulse-bridge-send".into())
                 .spawn(move || {
-                    let (held, ml) = (held, ml);
-                    send_loop(shared, sock, held, ml);
+                    let held = held;
+                    send_loop(shared, sock, held, jobs);
                 })
                 .ok();
             post(
-                ml.0,
+                ml,
                 Box::new(move || {
                     let p = p;
                     stream_set_state(p, PA_STREAM_READY);
@@ -887,7 +904,7 @@ pub unsafe extern "C" fn pa_stream_connect_playback(
 
 /// Send what the stream queues, in order, until it ends. Writing waits
 /// while Encore is full: that is what paces Soloist.
-fn send_loop(shared: Arc<Shared>, mut sock: UnixStream, s: P<pa_stream>, ml: P<pa_threaded_mainloop>) {
+fn send_loop(shared: Arc<Shared>, mut sock: UnixStream, s: P<pa_stream>, jobs: Arc<Jobs>) {
     const CHUNK: usize = 16 * 1024;
     let mut tell: Option<Which> = None;
     loop {
@@ -924,7 +941,7 @@ fn send_loop(shared: Arc<Shared>, mut sock: UnixStream, s: P<pa_stream>, ml: P<p
         let end = frame == Frame::End;
         let sent = frame.write_to(&mut sock).and_then(|_| sock.flush());
         if let Some(which) = tell.take() {
-            unsafe { post_from_sender(s, ml, which) };
+            unsafe { post_from_sender(s, &jobs, which) };
         }
         if sent.is_err() {
             let mut q = shared.state.lock().unwrap();
@@ -934,14 +951,11 @@ fn send_loop(shared: Arc<Shared>, mut sock: UnixStream, s: P<pa_stream>, ml: P<p
             if tell_failure {
                 unsafe {
                     let p = stream_ref(s.0);
-                    post(
-                        ml.0,
-                        Box::new(move || {
-                            let p = p;
-                            stream_set_state(p, PA_STREAM_FAILED);
-                            pa_stream_unref(p.0);
-                        }),
-                    );
+                    jobs.post(Box::new(move || {
+                        let p = p;
+                        stream_set_state(p, PA_STREAM_FAILED);
+                        pa_stream_unref(p.0);
+                    }));
                 }
             }
             break;
@@ -950,27 +964,19 @@ fn send_loop(shared: Arc<Shared>, mut sock: UnixStream, s: P<pa_stream>, ml: P<p
             break;
         }
     }
-    unsafe {
-        post(
-            ml.0,
-            Box::new(move || {
-                let s = s;
-                pa_stream_unref(s.0)
-            }),
-        )
-    };
+    jobs.post(Box::new(move || {
+        let s = s;
+        unsafe { pa_stream_unref(s.0) }
+    }));
 }
 
-unsafe fn post_from_sender(s: P<pa_stream>, ml: P<pa_threaded_mainloop>, which: Which) {
+unsafe fn post_from_sender(s: P<pa_stream>, jobs: &Jobs, which: Which) {
     let p = stream_ref(s.0);
-    post(
-        ml.0,
-        Box::new(move || {
-            let p = p;
-            notify(p, which);
-            pa_stream_unref(p.0);
-        }),
-    );
+    jobs.post(Box::new(move || {
+        let p = p;
+        notify(p, which);
+        pa_stream_unref(p.0);
+    }));
 }
 
 #[no_mangle]

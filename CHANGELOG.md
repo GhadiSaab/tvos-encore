@@ -2,6 +2,10 @@
 
 ## [0.3.3] - 2026-12-08
 
+- The audio bridge no longer corrupts memory when Soloist frees its main
+  loop while a stream's sender is still finishing: the sender keeps the
+  loop's job queue alive itself (about 1 run in 75 of the bridge's test
+  crashed before; none in 600 since).
 - Like, save and follow send the URIs in the address, as Spotify's
   reference says, and in a JSON body if Spotify refuses that, as its
   migration guide shows.
