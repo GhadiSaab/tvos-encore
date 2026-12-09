@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.6.0] - 2026-12-09
 
 - Encore on TV OS's Home: a **Recently Played** row and a **Your
   Playlists** row, with covers made for Home's cards, that stay while
