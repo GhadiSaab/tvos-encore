@@ -70,7 +70,7 @@ pub fn row(recent: &[Item], catalog: &Catalog, episodes: &Episodes, signed_in: b
     // Podcasts to go back to first, then what played.
     let continuing: Vec<Item> = episodes.continuing().map(|p| p.item.clone()).collect();
     for item in continuing.iter().chain(recent).chain(elsewhere) {
-        if played.len() < CARDS && !item.uri.is_empty() && !played.iter().any(|p| p.uri == item.uri) {
+        if played.len() < CARDS && !item.uri.is_empty() && !item.title.is_empty() && !played.iter().any(|p| p.uri == item.uri) {
             played.push(item.clone());
         }
     }
@@ -310,7 +310,8 @@ mod tests {
 
     #[test]
     fn one_row_of_what_played_or_else_the_playlists() {
-        let recent = vec![item("spotify:track:a", Kind::Track), item("", Kind::Track), item("spotify:episode:b", Kind::Episode)];
+        let nameless = Item { uri: "spotify:track:c".into(), ..Default::default() };
+        let recent = vec![item("spotify:track:a", Kind::Track), item("", Kind::Track), nameless, item("spotify:episode:b", Kind::Episode)];
         let mut catalog = Catalog {
             recent: vec![item("spotify:track:b", Kind::Track), item("spotify:track:a", Kind::Track)],
             playlists: (0..20).map(|n| item(&format!("spotify:playlist:{n}"), Kind::Playlist)).collect(),
@@ -320,7 +321,11 @@ mod tests {
         let uris = |items: &[Item]| items.iter().map(|i| i.uri.clone()).collect::<Vec<_>>();
         let (title, played) = row(&recent, &catalog, &Episodes::default(), true);
         assert_eq!(title, "Recently Played");
-        assert_eq!(uris(&played), ["spotify:track:a", "spotify:episode:b", "spotify:track:b"], "here first, then elsewhere, once each; no card without a URI");
+        assert_eq!(
+            uris(&played),
+            ["spotify:track:a", "spotify:episode:b", "spotify:track:b"],
+            "here first, then elsewhere, once each; no card without a URI or a name"
+        );
         let (_, played) = row(&recent, &catalog, &Episodes::default(), false);
         assert_eq!(uris(&played), ["spotify:track:a", "spotify:episode:b"], "signed out: what played here only");
         catalog.recent.clear();

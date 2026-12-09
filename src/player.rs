@@ -189,9 +189,11 @@ impl Encore {
                     if let Some((item, at)) = &was {
                         self.note_episode_at(item, *at, true);
                     }
-                    self.remember_playing();
                     self.check_saved(&uri);
                 }
+                // What plays, in the recent list: Soloist tells the URI
+                // first and its name and cover a moment later.
+                self.remember_playing();
                 // An episode resuming through Soloist alone: there now.
                 if let Some((want, at)) = self.player.seek_to.clone() {
                     if want == uri && self.player.playback.playing() {
@@ -224,6 +226,10 @@ impl Encore {
         let Some(item) = self.player.playback.item.as_ref().and_then(Item::from_entity) else {
             return;
         };
+        // Not before it has a name; once only (Soloist says a lot).
+        if item.title.is_empty() || self.music.recent.recent.first() == Some(&item) {
+            return;
+        }
         self.music.recent.remember(item);
         self.music.touch();
         if let Err(err) = self.app.local_storage().set_json(catalog::RECENT_KEY, &self.music.recent) {

@@ -234,3 +234,32 @@ fn setting_up_stays_until_every_step_is_done() {
     let (p, _) = render("setup-later", "setup-key-demo back");
     assert_ne!(pixel(&p, 1280, 216), FOCUS, "setup left");
 }
+
+#[test]
+fn a_song_is_remembered_with_its_name_which_soloist_tells_after_its_uri() {
+    // Soloist tells a new song's URI first, its name a moment later.
+    let bare = message("track-bare", r#"{"type":"track_changed","item":{"uri":"spotify:track:later","entity_type":"track"}}"#);
+    let named = message(
+        "track-named",
+        r#"{"type":"track_changed","item":{"uri":"spotify:track:later","entity_type":"track","decorations":{"identity":{"name":"Named Later"}}}}"#,
+    );
+    render("track-named", &format!("{bare} {named}"));
+    let data = dir().join("data-track-named");
+    let saved = walk(&data).into_iter().find(|p| p.ends_with("recent-music")).map(|p| std::fs::read_to_string(p).unwrap());
+    let saved = saved.unwrap_or_else(|| panic!("nothing remembered in {}", data.display()));
+    assert!(saved.contains("Named Later"), "{saved}");
+    assert_eq!(saved.matches("spotify:track:later").count(), 1, "once, with its name: {saved}");
+}
+
+fn walk(dir: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            found.extend(walk(&p));
+        } else {
+            found.push(p);
+        }
+    }
+    found
+}

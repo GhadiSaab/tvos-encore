@@ -7,6 +7,9 @@
   row goes away the first time Encore runs.
 - Home's row is up to date as soon as a song changes: going Home right
   after playing (which closes Encore) no longer leaves it behind.
+- A song played from Spotify (on a phone or a computer) no longer shows
+  on Home as a blank green card named "Song": Soloist tells the song
+  before its name and cover, and Encore now keeps them when they come.
 - Encore's tile on Home matches the other apps': a smaller glyph, on a
   gradient like theirs.
 
