@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.6.1] - 2026-12-09
 
 - One row on TV OS's Home instead of two: **Recently Played** (the
   playlists only until anything has played). Encore 0.6.0's playlists
