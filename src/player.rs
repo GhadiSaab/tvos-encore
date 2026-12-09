@@ -62,7 +62,20 @@ impl Player {
     }
 
     pub fn play_pause(&self) {
-        self.send(if self.playback.playing() { Command::Pause } else { Command::Play });
+        if self.playback.playing() {
+            self.send(Command::Pause);
+        } else {
+            self.resume();
+        }
+    }
+
+    /// Play on, taking playback back to the TV first if it's elsewhere
+    /// (Soloist's `play` alone may not).
+    pub fn resume(&self) {
+        if !self.playback.active {
+            self.send(Command::Activate);
+        }
+        self.send(Command::Play);
     }
 }
 

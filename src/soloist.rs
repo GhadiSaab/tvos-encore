@@ -337,6 +337,15 @@ impl Playback {
         self.active && self.item.as_ref().is_some_and(|i| !i.uri.is_empty() || !i.name().is_empty()) && self.status != "idle"
     }
 
+    /// Playback moved to another device: nothing plays here any more,
+    /// though Soloist says no `playback_changed`. Left "playing", Play
+    /// would send a pause first and need a second press.
+    fn not_here_not_playing(&mut self) {
+        if !self.active && self.playing() {
+            self.status = "paused".into();
+        }
+    }
+
     /// Take in an event. Whether what is drawn changed.
     pub fn apply(&mut self, e: Event) -> bool {
         match e {
@@ -344,6 +353,7 @@ impl Playback {
                 self.auth_known = true;
                 self.logged_in = logged_in;
                 self.active = is_active;
+                self.not_here_not_playing();
                 if !device_name.is_empty() {
                     self.device_name = device_name;
                 }
@@ -374,6 +384,7 @@ impl Playback {
             Event::ContextChanged { context } => self.context = context,
             Event::DeviceChanged { is_active, device_name } => {
                 self.active = is_active;
+                self.not_here_not_playing();
                 if !device_name.is_empty() {
                     self.device_name = device_name;
                 }
@@ -454,6 +465,18 @@ mod tests {
         assert_eq!(Event::parse(r#"{"type":"something_new","x":1}"#).unwrap(), Event::Unknown);
         p.apply(Event::parse(r#"{"type":"auth_state","logged_in":false,"is_active":false,"device_name":"TV"}"#).unwrap());
         assert!(!p.has_track());
+    }
+
+    #[test]
+    fn playback_moving_away_stops_it_playing_here() {
+        let mut p = Playback::default();
+        p.apply(Event::parse(STATE).unwrap());
+        p.apply(Event::parse(r#"{"type":"device_changed","is_active":false,"device_name":"TV"}"#).unwrap());
+        assert!(!p.playing(), "Play must play, not pause, after the phone took over");
+        assert_eq!(p.status, "paused");
+        p.apply(Event::parse(STATE).unwrap());
+        p.apply(Event::parse(r#"{"type":"auth_state","logged_in":true,"is_active":false,"device_name":"TV"}"#).unwrap());
+        assert!(!p.playing());
     }
 
     #[test]

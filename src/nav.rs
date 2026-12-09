@@ -569,7 +569,7 @@ impl Encore {
         // The media keys, wherever Encore is.
         match a {
             Action::PlayPause => return self.player.play_pause(),
-            Action::Play => return self.player.send(Command::Play),
+            Action::Play => return self.player.resume(),
             Action::Pause => return self.player.send(Command::Pause),
             Action::FastForward => return self.player.send(Command::SkipNext),
             Action::Rewind => return self.player.send(Command::SkipPrev),
