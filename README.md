@@ -71,14 +71,15 @@ podcasts.
 
 ## On TV OS's Home
 
-Encore puts two rows on TV OS's Home, under the apps, that stay there
-while Encore is closed: **Recently Played** (what played on the TV, then
-what the account played elsewhere) and **Your Playlists**. Each card is
+Encore puts one row on TV OS's Home, under the apps, that stays there
+while Encore is closed: **Recently Played**, podcasts under way first,
+then what played on the TV, then what the account played elsewhere
+(**Your Playlists** until anything has played). It's up to date the
+moment a song changes, so going Home right after shows it. Each card is
 the cover on its own blurred colours. OK on a card opens Encore right
 there: a playlist, an album or a podcast on its page, a song playing.
 Encore also opens `spotify:` URIs and `open.spotify.com` links that
-other apps hand to TV OS. Signing out takes the playlists away;
-forgetting the account takes both rows away.
+other apps hand to TV OS. Forgetting the account takes the row away.
 
 ## Setting up
 

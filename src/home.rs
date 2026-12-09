@@ -1,12 +1,14 @@
-//! Encore on TV OS's Home: a row of what played on this TV and one of the
-//! viewer's playlists, like an app's Top Shelf (TV OS's
-//! docs/apps/content.md). The shell keeps them while Encore isn't running;
+//! Encore on TV OS's Home: one row, of what played (or, before anything
+//! did, the viewer's playlists), like an app's Top Shelf (TV OS's
+//! docs/apps/content.md). The shell keeps it while Encore isn't running;
 //! OK on a card opens its Spotify URI back in Encore (`Event::Open`).
 //!
 //! Cards have 16:9 pictures, which Home needs as files: the cover on its
-//! own blurred copy, made off the UI thread into the data folder. A row
-//! is published once its pictures are made (or couldn't be), so its cards
-//! don't come without them and then change.
+//! own blurred copy, in the data folder. The row is published at once
+//! when what played changes (Home stops Encore: there may be no later):
+//! a cover already on the TV is made into its picture there and then,
+//! one still to fetch is made off the UI thread and its card gets it
+//! when it's ready.
 
 use crate::{post, Encore};
 use std::collections::{HashMap, HashSet};
@@ -16,9 +18,10 @@ use tvos_encore::catalog::{self, Item, Kind};
 use tvos_encore::episodes::{Episodes, Progress};
 use tvos_encore::spotify::Catalog;
 
-/// The channels' ids.
+/// The row's id.
 pub const RECENT: &str = "recent";
-pub const PLAYLISTS: &str = "playlists";
+/// The playlists' own row, before 0.6.1: taken off Home.
+const PLAYLISTS: &str = "playlists";
 /// Cards in a row.
 const CARDS: usize = 12;
 /// The pictures' folder, in the data folder.
@@ -58,9 +61,10 @@ fn subtitle(item: &Item) -> String {
     }
 }
 
-/// The items of each row, from what Encore knows: what played on this
-/// TV first, then what the account played elsewhere.
-pub fn rows(recent: &[Item], catalog: &Catalog, episodes: &Episodes, signed_in: bool) -> [(&'static str, Vec<Item>); 2] {
+/// The row's title and items, from what Encore knows: podcasts under
+/// way, what played on this TV, then what the account played elsewhere;
+/// the playlists while nothing has played.
+pub fn row(recent: &[Item], catalog: &Catalog, episodes: &Episodes, signed_in: bool) -> (&'static str, Vec<Item>) {
     let elsewhere = if signed_in { catalog.recent.as_slice() } else { &[] };
     let mut played: Vec<Item> = Vec::new();
     // Podcasts to go back to first, then what played.
@@ -70,9 +74,10 @@ pub fn rows(recent: &[Item], catalog: &Catalog, episodes: &Episodes, signed_in: 
             played.push(item.clone());
         }
     }
-    let playlists =
-        if signed_in && catalog.loaded { catalog.playlists.iter().filter(|i| !i.uri.is_empty()).take(CARDS).cloned().collect() } else { Vec::new() };
-    [(RECENT, played), (PLAYLISTS, playlists)]
+    if !played.is_empty() || !signed_in || !catalog.loaded {
+        return ("Recently Played", played);
+    }
+    ("Your Playlists", catalog.playlists.iter().filter(|i| !i.uri.is_empty()).take(CARDS).cloned().collect())
 }
 
 impl Encore {
@@ -80,32 +85,41 @@ impl Encore {
         self.app.data_dir().join(DIR)
     }
 
-    /// Bring Home's rows up to date: after something played, the
-    /// library loaded, a sign-out or forgetting the account.
+    /// Bring Home's row up to date: after something played, the library
+    /// loaded, a sign-out, forgetting the account, and on the way out.
     pub fn publish_home(&mut self) {
         if tvos_app::headless() {
             return;
         }
+        // The playlists' row of Encore 0.6.0, kept by the shell.
+        if !self.home.published.contains_key(PLAYLISTS) {
+            self.app.unpublish(PLAYLISTS);
+            self.home.published.insert(PLAYLISTS, None);
+        }
         let dir = self.home_dir();
-        let rows = rows(&self.music.recent.recent, &self.music.catalog, &self.music.episodes, self.account.signed_in());
+        let (title, items) = row(&self.music.recent.recent, &self.music.catalog, &self.music.episodes, self.account.signed_in());
         let mut wanted = HashSet::new();
-        for (id, items) in &rows {
-            // Pictures first: a row waits for its own.
-            let mut ready = true;
-            let covers: Vec<String> = items.iter().map(|i| i.image_url.clone()).filter(|u| !u.is_empty() && !self.home.failed.contains(u)).collect();
-            for cover in covers {
-                let path = picture_path(&dir, &cover);
-                wanted.insert(path.clone());
-                if !path.exists() {
-                    ready = false;
-                    self.make_picture(cover, path);
-                }
+        let covers: Vec<String> = items.iter().map(|i| i.image_url.clone()).filter(|u| !u.is_empty() && !self.home.failed.contains(u)).collect();
+        for cover in covers {
+            let path = picture_path(&dir, &cover);
+            wanted.insert(path.clone());
+            if path.exists() || self.home.making.contains(&cover) {
+                continue;
             }
-            if ready {
-                self.publish_row(id, items, &dir);
+            // A cover on the TV already (Now Playing showed it): its
+            // picture now, so the card has it even if Encore stops next.
+            match crate::images::cached_cover(&cover, self.app.cache_storage()) {
+                Some(bytes) => {
+                    if let Err(err) = write_card(&bytes, &path) {
+                        log::warn!("encore: a picture for Home: {err}");
+                        self.home.failed.insert(cover);
+                    }
+                }
+                None => self.make_picture(cover, path),
             }
         }
-        // Pictures of cards gone from both rows.
+        self.publish_row(title, &items, &dir);
+        // Pictures of cards gone from the row.
         if self.home.making.is_empty() {
             if let Ok(entries) = std::fs::read_dir(&dir) {
                 for e in entries.flatten() {
@@ -117,11 +131,12 @@ impl Encore {
         }
     }
 
-    fn publish_row(&mut self, id: &'static str, items: &[Item], dir: &Path) {
+    fn publish_row(&mut self, title: &str, items: &[Item], dir: &Path) {
+        let id = RECENT;
         let channel = (!items.is_empty()).then(|| Channel {
             id: id.into(),
-            kind: if id == RECENT { ChannelKind::ContinueWatching } else { ChannelKind::Other },
-            title: if id == RECENT { "Recently Played".into() } else { "Your Playlists".into() },
+            kind: ChannelKind::ContinueWatching,
+            title: title.into(),
             items: items
                 .iter()
                 .map(|item| ContentItem {
@@ -129,8 +144,10 @@ impl Encore {
                     title: item.title.clone(),
                     subtitle: subtitle(item),
                     uri: item.uri.clone(),
-                    image: (!item.image_url.is_empty() && !self.home.failed.contains(&item.image_url))
-                        .then(|| picture_path(dir, &item.image_url).to_string_lossy().into_owned()),
+                    // Its picture once made: the card gets it then.
+                    image: Some(picture_path(dir, &item.image_url))
+                        .filter(|p| !item.image_url.is_empty() && p.exists())
+                        .map(|p| p.to_string_lossy().into_owned()),
                     progress: match self.music.episodes.progress(item) {
                         Progress::Started { fraction, .. } => Some(fraction),
                         _ => None,
@@ -292,21 +309,25 @@ mod tests {
     }
 
     #[test]
-    fn rows_hold_what_played_and_the_playlists_once_signed_in() {
+    fn one_row_of_what_played_or_else_the_playlists() {
         let recent = vec![item("spotify:track:a", Kind::Track), item("", Kind::Track), item("spotify:episode:b", Kind::Episode)];
-        let catalog = Catalog {
+        let mut catalog = Catalog {
             recent: vec![item("spotify:track:b", Kind::Track), item("spotify:track:a", Kind::Track)],
             playlists: (0..20).map(|n| item(&format!("spotify:playlist:{n}"), Kind::Playlist)).collect(),
             loaded: true,
             ..Default::default()
         };
         let uris = |items: &[Item]| items.iter().map(|i| i.uri.clone()).collect::<Vec<_>>();
-        let [(_, played), (_, playlists)] = rows(&recent, &catalog, &Episodes::default(), true);
+        let (title, played) = row(&recent, &catalog, &Episodes::default(), true);
+        assert_eq!(title, "Recently Played");
         assert_eq!(uris(&played), ["spotify:track:a", "spotify:episode:b", "spotify:track:b"], "here first, then elsewhere, once each; no card without a URI");
-        assert_eq!(playlists.len(), CARDS);
-        let [(_, played), (_, playlists)] = rows(&recent, &catalog, &Episodes::default(), false);
-        assert_eq!(uris(&played), ["spotify:track:a", "spotify:episode:b"]);
-        assert!(playlists.is_empty(), "signed out: no playlists on Home");
+        let (_, played) = row(&recent, &catalog, &Episodes::default(), false);
+        assert_eq!(uris(&played), ["spotify:track:a", "spotify:episode:b"], "signed out: what played here only");
+        catalog.recent.clear();
+        let (title, playlists) = row(&[], &catalog, &Episodes::default(), true);
+        assert_eq!((title, playlists.len()), ("Your Playlists", CARDS), "nothing played yet: the playlists");
+        let (_, nothing) = row(&[], &catalog, &Episodes::default(), false);
+        assert!(nothing.is_empty(), "signed out, nothing played: no row");
     }
 
     #[test]

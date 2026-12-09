@@ -1,5 +1,15 @@
 # Changelog
 
+## [Unreleased]
+
+- One row on TV OS's Home instead of two: **Recently Played** (the
+  playlists only until anything has played). Encore 0.6.0's playlists
+  row goes away the first time Encore runs.
+- Home's row is up to date as soon as a song changes: going Home right
+  after playing (which closes Encore) no longer leaves it behind.
+- Encore's tile on Home matches the other apps': a smaller glyph, on a
+  gradient like theirs.
+
 ## [0.6.0] - 2026-12-09
 
 - Encore on TV OS's Home: a **Recently Played** row and a **Your

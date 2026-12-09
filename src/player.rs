@@ -115,6 +115,8 @@ impl Encore {
 
     pub fn shutdown(&mut self) {
         self.note_episode();
+        // Home's row as it is now (Home stops Encore).
+        self.publish_home();
         self.player.client = None;
         self.account.pairing = None;
         if let Some(mut m) = self.player.manager.take() {

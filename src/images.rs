@@ -171,6 +171,11 @@ pub fn cover_bytes(url: &str, cache: &CacheStorage) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
+/// A cover, if it's on the TV already.
+pub fn cached_cover(url: &str, cache: &CacheStorage) -> Option<Vec<u8>> {
+    cache.get(&cache_key(url)).ok().flatten()
+}
+
 /// A cover's name in the cache: its address, hashed (keys are letters,
 /// digits and dashes).
 fn cache_key(url: &str) -> String {
