@@ -224,6 +224,13 @@ tools/screenshots.sh            # docs/screenshots/
 cargo run --example pair        # the phone setup from a terminal: QR code, relay, real sign-in
 ```
 
+Releases are automatic: after each push to main with a `feat` or `fix`
+commit (anything but chore, ci, docs, style, test, refactor or build),
+`.github/workflows/auto-release.yml` bumps the patch version, moves
+[Unreleased] in CHANGELOG.md to it (or lists the commits) and tags it, and
+`release.yml` builds, signs and publishes it. To release by hand, bump the
+version and push the tag yourself.
+
 `fake-soloist` (src/bin/) is a made-up Soloist for the tests: it serves
 the WebSocket API and plays a tone through the bridge. It isn't packaged.
 Running Encore with `ENCORE_SOLOIST=/path/to/soloist` uses that Soloist
