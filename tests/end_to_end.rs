@@ -11,16 +11,16 @@ use std::time::Duration;
 use tvos_encore::audio::{self, Sink};
 use tvos_encore::manager::{self, Ask, Config, Manager, Status};
 use tvos_encore::soloist::{Command, Event};
+use tvos_encore::trace;
 use tvos_encore::ws::{self, News};
 
 /// Where the bridge was built, as `libpulse.so.0`.
 fn bridge_dir(scratch: &Path) -> PathBuf {
     let target = Path::new(env!("CARGO_BIN_EXE_fake-soloist")).parent().unwrap().to_path_buf();
     let built = target.join("libpulse.so");
-    if !built.exists() {
-        let ok = std::process::Command::new(env!("CARGO")).args(["build", "-p", "pulse-bridge"]).status().unwrap().success();
-        assert!(ok, "building the bridge");
-    }
+    // Always: `cargo test` doesn't build it, and one from before may be there.
+    let ok = std::process::Command::new(env!("CARGO")).args(["build", "-p", "pulse-bridge"]).status().unwrap().success();
+    assert!(ok, "building the bridge");
     let dir = scratch.join("lib");
     std::fs::create_dir_all(&dir).unwrap();
     let _ = std::fs::remove_file(dir.join("libpulse.so.0"));
@@ -68,6 +68,22 @@ impl Sink for FakePlayer {
     }
 }
 
+/// Encore's log, kept to look at.
+struct Log(Mutex<Vec<String>>);
+static LOG: Log = Log(Mutex::new(Vec::new()));
+
+impl log::Log for Log {
+    fn enabled(&self, _: &log::Metadata) -> bool {
+        true
+    }
+    fn log(&self, r: &log::Record) {
+        let line = format!("{}: {}", r.level(), r.args());
+        println!("{line}");
+        self.0.lock().unwrap().push(line);
+    }
+    fn flush(&self) {}
+}
+
 fn until<T>(rx: &Receiver<T>, what: &str, mut f: impl FnMut(&T) -> bool) -> T {
     let deadline = std::time::Instant::now() + Duration::from_secs(15);
     loop {
@@ -84,6 +100,8 @@ fn until<T>(rx: &Receiver<T>, what: &str, mut f: impl FnMut(&T) -> bool) -> T {
 fn encore_runs_soloist_talks_to_it_and_plays_its_sound() {
     let scratch = std::env::temp_dir().join(format!("encore-e2e-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&scratch);
+    log::set_logger(&LOG).unwrap();
+    log::set_max_level(log::LevelFilter::Debug);
     let data = scratch.join("data");
     std::fs::create_dir_all(&data).unwrap();
     let lib = bridge_dir(&scratch);
@@ -119,6 +137,7 @@ fn encore_runs_soloist_talks_to_it_and_plays_its_sound() {
         let _ = stx.send(st);
     });
     until(&srx, "a key asked for", |s| *s == Status::NeedKey);
+    trace::begin("a test");
     m.ask(Ask::Key("secret-key-1234".into()));
     let running = until(&srx, "Soloist running", |s| matches!(s, Status::Running { .. }));
     let Status::Running { ws, version, .. } = running else { unreachable!() };
@@ -160,6 +179,26 @@ fn encore_runs_soloist_talks_to_it_and_plays_its_sound() {
     let loudest = got[44..].as_chunks::<2>().0.iter().map(|s| i16::from_le_bytes(*s).unsigned_abs()).max().unwrap();
     assert!((15_000..=17_000).contains(&loudest), "a 0.5 tone peaks near 16384: {loudest}");
     assert_eq!(calls.lock().unwrap().first().map(String::as_str), Some("start 44100 2"));
+
+    // The log tells the start step by step, and what Soloist was asked; the
+    // bridge's side is in Soloist's own.
+    let log = LOG.0.lock().unwrap().join("\n");
+    let mut rest = log.as_str();
+    for part in [
+        "encore: play 1: a test",
+        "ms: Soloist opened its sound: 44100 Hz, 2 channels",
+        "ms: Soloist's first samples",
+        "ms: Matte's player opened the stream",
+        "encore: play 1: sound after ",
+    ] {
+        let at = rest.find(part).unwrap_or_else(|| panic!("no “{part}” in its place in:\n{log}"));
+        rest = &rest[at + part.len()..];
+    }
+    assert!(log.contains(r#"to Soloist: {"command":"pause""#), "{log}");
+    assert!(!log.contains("secret-key"), "the key is never logged: {log}");
+    let soloists = std::fs::read_to_string(data.join("soloist.log")).unwrap();
+    println!("--- soloist.log\n{soloists}");
+    assert!(soloists.contains("Encore PulseAudio: stream 1: sample format 5"), "{soloists}");
 
     // Stopped with Encore.
     drop(client);

@@ -7,6 +7,7 @@
 //! that wait paces Soloist. A flush or a new stream starts a new
 //! *generation*; samples of an older one are dropped.
 
+use crate::trace;
 use matte_app::audio::{wav_header, Writer};
 use pulse::wire::Frame;
 use std::io;
@@ -15,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The stream's pipe, as the system gives it ([`Server::started`]).
 #[derive(Debug)]
@@ -141,19 +142,20 @@ fn serve(shared: Arc<Shared>, mut conn: UnixStream) {
             Ok(Some(f)) => f,
             Ok(None) => break,
             Err(e) => {
-                log::warn!("encore: the sound bridge: {e}");
+                trace::warn(format_args!("the sound bridge: {e}"));
                 break;
             }
         };
         match frame {
             Frame::Start { rate, channels } => {
                 if !(8_000..=192_000).contains(&rate) || !(1..=8).contains(&channels) {
-                    log::warn!("encore: a stream Matte can't play: {rate} Hz, {channels} channels");
+                    trace::warn(format_args!("a stream Matte can't play: {rate} Hz, {channels} channels"));
                     format = None;
                     gen = shared.begin(None);
                     continue;
                 }
                 format = Some((rate, channels));
+                trace::stream(rate, channels, false);
                 gen = shared.begin(format);
                 if open {
                     shared.sink.stop();
@@ -162,15 +164,23 @@ fn serve(shared: Arc<Shared>, mut conn: UnixStream) {
                 open = true;
             }
             Frame::Pcm(bytes) => {
+                trace::samples();
                 if format.is_some() && tx.send((gen, bytes)).is_err() {
                     break;
                 }
             }
-            Frame::Cork(true) => shared.sink.pause(),
-            Frame::Cork(false) => shared.sink.resume(),
+            Frame::Cork(held) => {
+                trace::hold(held);
+                if held {
+                    shared.sink.pause();
+                } else {
+                    shared.sink.resume();
+                }
+            }
             Frame::Flush => {
                 // What the player has queued is dropped with its stream.
                 if let Some((rate, channels)) = format {
+                    trace::stream(rate, channels, true);
                     gen = shared.begin(format);
                     shared.sink.stop();
                     shared.sink.start(rate, channels);
@@ -185,6 +195,7 @@ fn serve(shared: Arc<Shared>, mut conn: UnixStream) {
     if cur.0 == gen && open {
         cur.1 = None;
         drop(cur);
+        trace::closed("Soloist closed its sound");
         shared.sink.stop();
     }
     drop(tx);
@@ -196,7 +207,20 @@ fn write_loop(shared: Arc<Shared>, rx: Receiver<(u64, Vec<u8>)>) {
     let mut writer: Option<(u64, Out)> = None;
     // A generation whose stream failed: its samples are dropped.
     let mut failed = 0;
-    while let Ok((gen, bytes)) = rx.recv() {
+    loop {
+        let asked = Instant::now();
+        let (gen, bytes) = loop {
+            match rx.recv_timeout(trace::STUCK) {
+                Ok(m) => break m,
+                // Told of, if it's this stream that should be playing.
+                Err(RecvTimeoutError::Timeout) => {
+                    if writer.as_ref().is_some_and(|w| w.0 == shared.current.lock().unwrap().0) {
+                        trace::starved(asked.elapsed());
+                    }
+                }
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
+        };
         let (cur, format) = *shared.current.lock().unwrap();
         if gen != cur || gen == failed {
             continue;
@@ -204,20 +228,33 @@ fn write_loop(shared: Arc<Shared>, rx: Receiver<(u64, Vec<u8>)>) {
         let Some((rate, channels)) = format else { continue };
         if writer.as_ref().map(|w| w.0) != Some(gen) {
             writer = None;
+            let asked = Instant::now();
             match open(&shared, gen, rate, channels, &cancel) {
-                Some(w) => writer = Some((gen, w)),
+                Some(w) => {
+                    trace::opened(rate, channels, asked.elapsed());
+                    writer = Some((gen, w));
+                }
+                // Skipped or sought meanwhile: not the player's fault.
+                None if shared.current.lock().unwrap().0 != gen => continue,
                 None => {
-                    log::warn!("encore: the player didn't open the stream");
+                    trace::warn(format_args!("Matte's player didn't open the stream in {} ms", asked.elapsed().as_millis()));
                     failed = gen;
                     continue;
                 }
             }
         }
         if let Some((_, w)) = writer.as_mut() {
-            if w.write_bytes(&bytes).is_err() {
-                // The stream ended (another stream, the player stopped).
-                writer = None;
-                failed = gen;
+            trace::writing(asked.elapsed());
+            match w.write_bytes(&bytes) {
+                Ok(()) => trace::wrote(&bytes),
+                Err(err) => {
+                    // The stream ended (another stream, the player stopped).
+                    if shared.current.lock().unwrap().0 == gen {
+                        trace::closed(format_args!("Matte's player closed the stream: {err}"));
+                    }
+                    writer = None;
+                    failed = gen;
+                }
             }
         }
     }
@@ -236,14 +273,16 @@ fn open(shared: &Shared, gen: u64, rate: u32, channels: u16, cancel: &AtomicBool
         match pipe {
             // A stale pipe is gone or never read: wait for the next one.
             Pipe::Path(path) => {
-                if let Ok(w) = Writer::open(&path, rate, channels, left.min(OPEN_TIMEOUT), cancel) {
-                    return Some(Out::Path(w));
+                match Writer::open(&path, rate, channels, left.min(OPEN_TIMEOUT), cancel) {
+                    Ok(w) => return Some(Out::Path(w)),
+                    Err(err) => trace::warn(format_args!("the stream's pipe: {err}")),
                 }
             }
             // The player reads it already: the header, then the samples.
             Pipe::File(mut f) => {
-                if io::Write::write_all(&mut f, &wav_header(rate, channels)).is_ok() {
-                    return Some(Out::File(f));
+                match io::Write::write_all(&mut f, &wav_header(rate, channels)) {
+                    Ok(()) => return Some(Out::File(f)),
+                    Err(err) => trace::warn(format_args!("the stream's pipe: {err}")),
                 }
             }
         }

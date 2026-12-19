@@ -10,6 +10,7 @@
 use crate::catalog::{Item, Kind};
 use crate::error::{Error, Result};
 use crate::http::{self, Body};
+use crate::trace;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use url::Url;
@@ -404,6 +405,7 @@ impl Api {
     /// URI alone through Soloist.
     pub fn play_on(&self, device_name: &str, play: &Play, at_ms: u64) -> Result<()> {
         let devices: Devices = self.get(&format!("{BASE}/me/player/devices"))?;
+        trace::info(format_args!("the account has {} devices to play on", devices.devices.len()));
         let device = devices.devices.iter().find(|d| d.name.eq_ignore_ascii_case(device_name)).ok_or_else(|| Error::NotADevice(device_name.to_string()))?;
         let body = match play {
             Play::Context { context_uri, offset_uri } if offset_uri.is_empty() => json!({"context_uri": context_uri}),

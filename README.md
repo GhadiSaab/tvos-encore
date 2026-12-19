@@ -242,6 +242,25 @@ the QR code in the terminal and signs in for real. With no
 making your Spotify app. `--key` asks for a Soloist key too (it is
 only counted, never shown).
 
+### When music doesn't play
+
+`matte-appctl logs dev.ghadisaab.encore` on the TV shows Encore's log. Each
+start is numbered and timed, from the press to the first sound
+(`src/trace.rs`):
+
+```text
+20:14:03.120 tvos-encore info: encore: play 3: Context { .. } from 0 ms, shuffle false
+20:14:03.334 tvos-encore info: encore: play 3 +214 ms: Spotify's Web API took it
+20:14:03.760 tvos-encore info: encore: play 3 +640 ms: Soloist plays “Night Drive” (spotify:track:1) at 0:00
+20:14:03.822 tvos-encore info: encore: play 3 +702 ms: Soloist opened its sound: 44100 Hz, 2 channels
+20:14:03.923 tvos-encore info: encore: play 3: sound after 803 ms (Web API 214, Soloist plays 640, stream 702, samples 704, Matte's player 790)
+```
+
+A start with no sound after 8 seconds is a warning with the step it's stuck
+at. While music plays, a line every 30 seconds says how the sound goes, and
+gaps are warnings. `RUST_LOG` in `manifest.json` set to `debug` adds the
+commands sent to Soloist and its position, `trace` its whole messages.
+
 ## License
 
 GPL-3.0-or-later. Soloist is Spotify's, under Spotify's terms, and isn't

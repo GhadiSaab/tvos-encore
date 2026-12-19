@@ -43,7 +43,7 @@ use player::Player;
 use std::cell::RefCell;
 use tvos_encore::catalog::{self, Item, Library};
 use tvos_encore::error::Result;
-use tvos_encore::{oauth, spotify};
+use tvos_encore::{oauth, spotify, trace};
 use work::Pool;
 
 slint::include_modules!();
@@ -93,10 +93,13 @@ thread_local! {
 
 fn with(f: impl FnOnce(&mut Encore)) {
     ENCORE.with(|e| {
-        if let Ok(mut e) = e.try_borrow_mut() {
-            if let Some(e) = e.as_mut() {
-                f(e);
+        match e.try_borrow_mut() {
+            Ok(mut e) => {
+                if let Some(e) = e.as_mut() {
+                    f(e);
+                }
             }
+            Err(_) => log::warn!("encore: something was dropped: it came while Encore was busy with something else"),
         }
     });
 }
@@ -113,7 +116,11 @@ fn post(f: impl FnOnce(&mut Encore) + Send + 'static) {
 
 fn main() {
     let app = match host::start() {
-        Ok(a) => a,
+        Ok(a) => {
+            let how = if a.sandboxed() { "sandboxed" } else { "installed" };
+            log::info!("encore: version {} ({}, {how})", env!("CARGO_PKG_VERSION"), std::env::consts::ARCH);
+            a
+        }
         Err(e) => {
             eprintln!("tvos-encore: {e}");
             std::process::exit(1);
@@ -198,6 +205,11 @@ fn main() {
             }
         })
     });
+    // What should play and doesn't, for the log.
+    let watcher = slint::Timer::default();
+    if !matte_app::headless() {
+        watcher.start(slint::TimerMode::Repeated, std::time::Duration::from_secs(1), || with(|e| e.watch_playback()));
+    }
     with(|e| {
         e.draw();
         // Home's rows as they are now (the shell may hold older ones).
@@ -220,17 +232,21 @@ impl Encore {
             Event::Open(Some(uri)) => self.open_link(&uri),
             Event::ReduceMotion(r) => self.ui.set_reduce_motion(r),
             Event::Visible(v) => {
+                trace::info(if v { "on screen" } else { "covered by the system" });
                 self.visible = v;
                 if !v {
                     self.dwell.stop();
                 }
             }
             Event::AudioStarted(pipe) => {
+                trace::info("Matte's player gave the stream's pipe");
                 if let Some(a) = &self.player.audio {
                     a.started(pipe);
                 }
             }
+            Event::AudioEnded(None) => trace::info("Matte's player ended the stream"),
             Event::AudioEnded(Some(err)) => {
+                trace::warn(format_args!("Matte's player ended the stream: {err}"));
                 // The player stopped it: tell the phone it is paused.
                 self.app.flash(err, matte_app::Tone::Warning);
                 self.player.send(tvos_encore::soloist::Command::Pause);

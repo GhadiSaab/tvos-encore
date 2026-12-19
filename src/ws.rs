@@ -3,11 +3,12 @@
 //! connects again by itself if the connection drops, until stopped.
 
 use crate::soloist::{Command, Event};
+use crate::trace;
 use std::net::{SocketAddr, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tungstenite::{Message, WebSocket};
 
 /// What the connection has to say.
@@ -51,17 +52,31 @@ impl Drop for Client {
 }
 
 fn run(addr: SocketAddr, rx: Receiver<Command>, stop: &AtomicBool, news: &dyn Fn(News)) {
+    // Since when it's being connected to, and whether the log knows it fails.
+    let mut since = Instant::now();
+    let mut told = false;
     while !stop.load(Ordering::SeqCst) {
-        if let Ok(mut ws) = connect(addr) {
-            // Whatever was asked while there was no connection is stale.
-            while rx.try_recv().is_ok() {}
-            news(News::Connected);
-            let why = serve(&mut ws, &rx, stop, news);
-            let _ = ws.close(None);
-            if stop.load(Ordering::SeqCst) {
-                return;
+        match connect(addr) {
+            Err(why) if !told => {
+                told = true;
+                trace::warn(format_args!("Soloist's WebSocket doesn't answer, trying again: {why}"));
             }
-            news(News::Disconnected(why));
+            Err(_) => {}
+            Ok(mut ws) => {
+                trace::info(format_args!("connected to Soloist's WebSocket after {} ms", since.elapsed().as_millis()));
+                // Whatever was asked while there was no connection is stale.
+                while let Ok(c) = rx.try_recv() {
+                    trace::warn(format_args!("not sent, there was no connection to Soloist: {c:?}"));
+                }
+                news(News::Connected);
+                let why = serve(&mut ws, &rx, stop, news);
+                let _ = ws.close(None);
+                if stop.load(Ordering::SeqCst) {
+                    return;
+                }
+                news(News::Disconnected(why));
+                (since, told) = (Instant::now(), false);
+            }
         }
         std::thread::sleep(Duration::from_millis(500));
     }
@@ -83,16 +98,20 @@ fn serve(ws: &mut WebSocket<TcpStream>, rx: &Receiver<Command>, stop: &AtomicBoo
         }
         while let Ok(c) = rx.try_recv() {
             for m in c.messages() {
+                trace::note(log::Level::Debug, format_args!("to Soloist: {m}"));
                 if let Err(e) = ws.send(Message::text(m)) {
                     return e.to_string();
                 }
             }
         }
         match ws.read() {
-            Ok(Message::Text(t)) => match Event::parse(t.as_str()) {
-                Ok(e) => news(News::Event(e)),
-                Err(e) => log::warn!("encore: a message from Soloist not understood: {e}"),
-            },
+            Ok(Message::Text(t)) => {
+                trace::note(log::Level::Trace, format_args!("from Soloist: {}", t.as_str()));
+                match Event::parse(t.as_str()) {
+                    Ok(e) => news(News::Event(e)),
+                    Err(e) => trace::warn(format_args!("a message from Soloist not understood: {e}")),
+                }
+            }
             Ok(Message::Close(_)) => return "closed by Soloist".into(),
             Ok(_) => {}
             Err(tungstenite::Error::Io(e)) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}

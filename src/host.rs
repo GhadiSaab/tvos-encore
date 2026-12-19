@@ -90,8 +90,15 @@ pub fn start() -> Result<Host, String> {
 
 /// Sandboxed, the log is the app's standard error (appd keeps it:
 /// `matte-appctl logs`), in the old way's format. `RUST_LOG` (the
-/// manifest's `env`) sets the level: info by default.
+/// manifest's `env`) sets the level: info by default. appd keeps the lines
+/// as they come: each says when it was (UTC).
 struct Stderr;
+
+/// `HH:MM:SS.mmm` of a time since 1970, UTC.
+fn clock(since_1970: std::time::Duration) -> String {
+    let s = since_1970.as_secs();
+    format!("{:02}:{:02}:{:02}.{:03}", s / 3600 % 24, s / 60 % 60, s % 60, since_1970.subsec_millis())
+}
 
 impl Stderr {
     fn install() {
@@ -116,7 +123,11 @@ impl log::Log for Stderr {
 
     fn log(&self, r: &log::Record) {
         if self.enabled(r.metadata()) {
-            eprintln!("tvos-encore {}: {}", r.level().as_str().to_ascii_lowercase(), r.args());
+            // Not eprintln!, which panics when the log can't be written; one
+            // write a line, so that threads' lines don't mix.
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+            let line = format!("{} tvos-encore {}: {}\n", clock(now), r.level().as_str().to_ascii_lowercase(), r.args());
+            let _ = std::io::Write::write_all(&mut std::io::stderr().lock(), line.as_bytes());
         }
     }
 
@@ -392,6 +403,11 @@ fn warn<E: std::fmt::Display>(r: Result<(), E>, what: &str) {
 mod tests {
     use super::*;
     use matte_app::ContentItem;
+
+    #[test]
+    fn log_lines_say_when() {
+        assert_eq!(clock(std::time::Duration::from_millis(86_400_000 + 3_723_045)), "01:02:03.045");
+    }
 
     #[test]
     fn actions_come_by_their_shell_names() {

@@ -9,8 +9,9 @@ use std::sync::Arc;
 use tvos_encore::audio::{self, SinkCall};
 use tvos_encore::catalog::{self, Item, Kind};
 use tvos_encore::manager::{self, Ask, Config, Manager, Status};
-use tvos_encore::soloist::{Command, Playback};
+use tvos_encore::soloist::{Command, Event, Playback};
 use tvos_encore::spotify::Play;
+use tvos_encore::trace;
 use tvos_encore::ws::{self, News};
 
 /// Where the name phones show is kept.
@@ -43,9 +44,17 @@ impl Player {
     }
 
     pub fn send(&self, c: Command) {
-        log::info!("encore: {c:?}");
-        if let Some(cl) = &self.client {
-            cl.send(c);
+        match c {
+            Command::Play => trace::begin("play on the remote"),
+            Command::SkipNext => trace::begin("next on the remote"),
+            Command::SkipPrev => trace::begin("previous on the remote"),
+            Command::Pause => trace::give_up("pausing", true),
+            _ => {}
+        }
+        trace::info(format_args!("asking Soloist: {c:?}"));
+        match &self.client {
+            Some(cl) => cl.send(c),
+            None => trace::warn("not sent: there's no connection to Soloist"),
         }
     }
 
@@ -153,6 +162,7 @@ impl Encore {
 
     /// The bridge's stream, for the system's.
     fn sink(&mut self, call: SinkCall) {
+        trace::info(format_args!("asking Matte's player: {call:?}"));
         match call {
             SinkCall::Start { rate, channels } => self.app.audio_start(rate, channels),
             SinkCall::Pause => self.app.audio_pause(),
@@ -163,6 +173,7 @@ impl Encore {
 
     /// What the manager says about Soloist.
     pub fn status(&mut self, s: Status) {
+        trace::info(format_args!("Soloist: {s:?}"));
         if let (Status::Running { ws, .. }, false) = (&s, matte_app::headless()) {
             let addr = *ws;
             self.player.playback = Playback::default();
@@ -193,7 +204,6 @@ impl Encore {
                 self.player.send(Command::GetQueue(50));
             }
             News::Event(ev) => {
-                use tvos_encore::soloist::Event as E;
                 // An episode playing: where it was, in case it changes.
                 let was = self
                     .player
@@ -205,10 +215,13 @@ impl Encore {
                     .map(|i| (i, self.player.playback.position.at(self.now()) as u64));
                 let had_track = self.player.playback.has_track();
                 let old_uri = self.player.playing_uri();
-                let new_queue = matches!(ev, E::TrackChanged { .. } | E::ContextChanged { .. });
+                let new_queue = matches!(ev, Event::TrackChanged { .. } | Event::ContextChanged { .. });
+                let old_status = self.player.playback.status.clone();
+                log_event(&ev);
                 if !self.player.playback.apply(ev) {
                     return;
                 }
+                self.log_playing(&old_uri, &old_status);
                 let uri = self.player.playing_uri();
                 if uri != old_uri {
                     // The episode that played: where it stopped.
@@ -243,9 +256,40 @@ impl Encore {
                     self.nav.pages.retain(|p| !matches!(p, Page::NowPlaying { .. } | Page::Queue { .. }));
                 }
             }
-            News::Disconnected(why) => log::warn!("encore: Soloist's WebSocket: {why}"),
+            News::Disconnected(why) => trace::warn(format_args!("Soloist's WebSocket: {why}")),
         }
         self.open_pending_link();
+    }
+
+    /// Whether Soloist went from one song to another, or from not playing
+    /// to playing, for the log.
+    fn log_playing(&self, old_uri: &str, old_status: &str) {
+        let p = &self.player.playback;
+        let uri = self.player.playing_uri();
+        if p.active && p.status == "playing" && !uri.is_empty() && (old_status != "playing" || uri != old_uri) {
+            let at = tvos_encore::soloist::clock(p.position.at(self.now()));
+            trace::soloist_plays(&format!("{} at {at}", entity(&p.item)));
+        } else if p.status != old_status && !p.playing() {
+            trace::give_up(&format!("Soloist is {}", p.status), false);
+        }
+    }
+
+    /// Once a second: say what should play and doesn't, with the end of
+    /// Soloist's own log, which may say why.
+    pub fn watch_playback(&self) {
+        if !trace::check() {
+            return;
+        }
+        let p = &self.player.playback;
+        trace::warn(format_args!(
+            "Soloist says: {}, this TV is {}, signed in: {}, volume {:?}, last error {:?}",
+            if p.status.is_empty() { "nothing yet" } else { &p.status },
+            if p.active { "the one playing" } else { "not the one playing" },
+            p.logged_in,
+            p.volume,
+            p.error
+        ));
+        manager::log_soloists_end(self.app.data_dir());
     }
 
     fn remember_playing(&mut self) {
@@ -318,10 +362,11 @@ impl Encore {
     /// resuming).
     pub fn play(&mut self, play: Play, fallback: String, shuffle: bool, at_ms: u64) {
         if !self.player.playback.logged_in && !matte_app::headless() {
+            trace::warn(format_args!("can't play yet, Soloist isn't signed in ({:?}): {play:?}", self.player.status));
             self.app.flash(format!("Pick “{}” once in Spotify on your phone first", self.player.device_name), Tone::Warning);
             return;
         }
-        log::info!("encore: {play:?}");
+        trace::begin(format_args!("{play:?} from {at_ms} ms, shuffle {shuffle}"));
         let soloist = move |e: &mut Encore| {
             if !e.player.playback.active {
                 e.player.send(Command::Activate);
@@ -339,11 +384,12 @@ impl Encore {
                 move |api| api.play_on(&name, &play, at_ms),
                 move |e, r| match r {
                     Ok(()) => {
+                        trace::web_api();
                         e.player.seek_to = None;
                         e.player.send(Command::SetShuffle(shuffle));
                     }
                     Err(err) => {
-                        log::info!("encore: playing through Soloist alone: {err}");
+                        trace::warn(format_args!("playing through Soloist alone: {err}"));
                         soloist(e);
                     }
                 },
@@ -358,6 +404,47 @@ impl Encore {
             self.app.flash(format!("“{}” is up next", item.title), Tone::Success);
         }
     }
+}
+
+/// A song or where it plays from, for the log: Soloist tells the URI first,
+/// the name a moment later.
+fn entity(e: &Option<tvos_encore::soloist::Entity>) -> String {
+    match e {
+        None => "nothing".into(),
+        Some(e) if e.name().is_empty() => e.uri.clone(),
+        Some(e) => format!("“{}” ({})", e.name(), e.uri),
+    }
+}
+
+/// What Soloist says, in the log: what plays and errors always, what comes
+/// often at debug. (The whole messages are there at trace, from `ws.rs`.)
+fn log_event(ev: &Event) {
+    use log::Level::{Debug, Info, Warn};
+    let (level, text) = match ev {
+        Event::AuthState { logged_in, is_active, .. } => (Info, format!("signed in: {logged_in}, this TV plays: {is_active}")),
+        Event::PlaybackState { status, item, context, position, volume, is_active, .. } => (
+            Info,
+            format!(
+                "{status}, {} in {} at {} ms, speed {}, volume {volume:?}, this TV plays: {is_active}",
+                entity(item),
+                entity(context),
+                position.position_ms,
+                position.speed
+            ),
+        ),
+        Event::PlaybackChanged { status } => (Info, status.clone()),
+        Event::TrackChanged { item } => (Info, format!("song: {}", entity(item))),
+        Event::ContextChanged { context } => (Info, format!("playing from: {}", entity(context))),
+        Event::DeviceChanged { is_active, .. } => (Info, format!("this TV plays: {is_active}")),
+        Event::VolumeChanged { volume } => (Info, format!("volume {volume}")),
+        Event::OptionsChanged { options } => (Info, format!("shuffle {}, repeat {}", options.shuffle, options.repeat)),
+        Event::Error { message } => (Warn, format!("error: {message}")),
+        Event::CommandResult { command } => (Info, format!("did {command}")),
+        Event::PositionSync { position } => (Debug, format!("at {} ms, speed {}", position.position_ms, position.speed)),
+        Event::QueueChanged { upcoming, .. } => (Debug, format!("{} songs up next", upcoming.len())),
+        Event::Unknown => (Debug, "something this version doesn't know".into()),
+    };
+    trace::note(level, format_args!("Soloist: {text}"));
 }
 
 #[cfg(test)]

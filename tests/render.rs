@@ -35,7 +35,7 @@ fn render(name: &str, script: &str) -> (PathBuf, String) {
 /// What Encore asked Soloist, in order.
 fn asked(log: &str) -> Vec<&str> {
     const COMMANDS: [&str; 10] = ["Play", "PlayUri(", "Pause", "SkipNext", "SkipPrev", "Seek(", "SetShuffle(", "SetRepeat(", "AddToQueue(", "Activate"];
-    log.lines().filter_map(|l| l.split("encore: ").nth(1)).filter(|c| COMMANDS.iter().any(|k| c.starts_with(k))).collect()
+    log.lines().filter_map(|l| l.split("asking Soloist: ").nth(1)).filter(|c| COMMANDS.iter().any(|k| c.starts_with(k))).collect()
 }
 
 /// What Soloist would send, in a file for a `soloist:` step.

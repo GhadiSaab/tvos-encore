@@ -24,6 +24,19 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 use wire::Frame;
 
+/// A line in Soloist's log (its standard error), with the time, UTC. Never
+/// a panic if it can't be written: this is Soloist's process.
+fn say(what: std::fmt::Arguments) {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    let s = now.as_secs();
+    let line = format!("{:02}:{:02}:{:02}.{:03} Encore PulseAudio: {what}\n", s / 3600 % 24, s / 60 % 60, s % 60, now.subsec_millis());
+    let _ = std::io::stderr().lock().write_all(line.as_bytes());
+}
+
+macro_rules! say {
+    ($($t:tt)*) => { say(format_args!($($t)*)) };
+}
+
 // --- PulseAudio's types, as laid out in its headers -----------------------
 
 pub const PA_CHANNELS_MAX: usize = 32;
@@ -440,6 +453,9 @@ pub unsafe extern "C" fn pa_context_connect(c: *mut pa_context, _server: *const 
     // Encore is there if its socket answers; each stream has its own
     // connection.
     let reachable = socket_path().is_some_and(|p| UnixStream::connect(p).is_ok());
+    if !reachable {
+        say!("Encore doesn't answer at {:?}", socket_path());
+    }
     let p = context_ref(c);
     // Clients can check the state immediately while holding the main-loop lock.
     context_set_state(p, PA_CONTEXT_CONNECTING);
@@ -554,6 +570,7 @@ pub unsafe extern "C" fn pa_context_set_sink_input_volume(
     let ok = match (found, volume.as_ref()) {
         (Some(s), Some(v)) => {
             s.set_volume(v);
+            say!("stream {idx}: volume {:.0}%", linear(v.values[0]) * 100.0);
             true
         }
         _ => false,
@@ -737,6 +754,7 @@ pub unsafe extern "C" fn pa_stream_new(c: *mut pa_context, _name: *const c_char,
         return std::ptr::null_mut();
     };
     if sample_size(spec.format).is_none() || spec.channels == 0 || spec.channels as usize > PA_CHANNELS_MAX || spec.rate == 0 {
+        say!("a stream that can't be played: sample format {}, {} Hz, {} channels", spec.format, spec.rate, spec.channels);
         (*c).errno.store(PA_ERR_NOTSUPPORTED, Ordering::SeqCst);
         return std::ptr::null_mut();
     }
@@ -867,7 +885,14 @@ pub unsafe extern "C" fn pa_stream_connect_playback(
     stream_set_state(p, PA_STREAM_CREATING);
     match conn {
         Some(sock) => {
-            eprintln!("Encore PulseAudio: sample format: {} (PulseAudio), {} Hz, {} channels", spec.format, spec.rate, spec.channels);
+            say!(
+                "stream {}: sample format {} (PulseAudio), {} Hz, {} channels, {} bytes ahead",
+                (*s).index,
+                spec.format,
+                spec.rate,
+                spec.channels,
+                (*s).target.load(Ordering::SeqCst)
+            );
             // The sending thread holds a reference until it ends.
             let held = stream_ref(s);
             let jobs = jobs_of(ml).clone();
@@ -888,6 +913,7 @@ pub unsafe extern "C" fn pa_stream_connect_playback(
             );
         }
         None => {
+            say!("stream {}: Encore doesn't answer", (*s).index);
             (*(*s).ctx).errno.store(PA_ERR_CONNECTIONREFUSED, Ordering::SeqCst);
             post(
                 ml,
@@ -943,7 +969,8 @@ fn send_loop(shared: Arc<Shared>, mut sock: UnixStream, s: P<pa_stream>, jobs: A
         if let Some(which) = tell.take() {
             unsafe { post_from_sender(s, &jobs, which) };
         }
-        if sent.is_err() {
+        if let Err(err) = sent {
+            say!("Encore takes no more samples: {err}");
             let mut q = shared.state.lock().unwrap();
             q.failed = true;
             let tell_failure = !q.closed;
@@ -985,6 +1012,7 @@ pub unsafe extern "C" fn pa_stream_disconnect(s: *mut pa_stream) -> c_int {
     if st != PA_STREAM_READY && st != PA_STREAM_CREATING {
         return -1;
     }
+    say!("stream {}: closed by Soloist", (*s).index);
     close_stream(&(*s).shared);
     // At once, as PulseAudio does.
     stream_set_state(P(s), PA_STREAM_TERMINATED);
@@ -1094,6 +1122,7 @@ pub unsafe extern "C" fn pa_stream_cork(s: *mut pa_stream, b: c_int, cb: pa_stre
         let mut q = shared.state.lock().unwrap();
         let corked = b != 0;
         if q.corked != corked {
+            say!("stream {}: {}", (*s).index, if corked { "held" } else { "goes on" });
             q.corked = corked;
             q.frames.push_back(Frame::Cork(corked));
         }
@@ -1114,6 +1143,7 @@ pub unsafe extern "C" fn pa_stream_flush(s: *mut pa_stream, cb: pa_stream_succes
     {
         let mut q = shared.state.lock().unwrap();
         let dropped = shared.queued_src(&q) as i64;
+        say!("stream {}: emptied, {dropped} bytes dropped", (*s).index);
         q.pcm.clear();
         q.read += dropped;
         q.started = false;

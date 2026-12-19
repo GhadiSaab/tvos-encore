@@ -12,6 +12,7 @@ use matte_app::{Action, Tone};
 use slint::Global;
 use std::rc::Rc;
 use tvos_encore::catalog::{Item, Kind};
+use tvos_encore::trace;
 use tvos_encore::manager::{Ask, Status};
 use tvos_encore::soloist::{Command, Repeat};
 use tvos_encore::spotify::{Detail, Play, Shelf};
@@ -882,6 +883,9 @@ impl Encore {
                 let step = if a == Action::Left { -10_000.0 } else { 10_000.0 };
                 let dur = player.playback.item.as_ref().and_then(|i| i.duration_ms()).unwrap_or(0) as f64;
                 let at = (player.playback.position.at(self.now()) + step).clamp(0.0, dur.max(0.0));
+                if player.playback.playing() {
+                    trace::begin(format_args!("seek to {} on the remote", tvos_encore::soloist::clock(at)));
+                }
                 player.send(Command::Seek(at as u64));
             }
             (Action::Ok, 0) => player.play_pause(),

@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+- The log tells how music starts, step by step with times: what was asked,
+  Spotify's answer, Soloist, the sound stream, Matte's player, the first
+  sound. A start with no sound after 8 seconds says how far it got, with the
+  end of Soloist's own log.
+- While music plays, the log has what Soloist says and, every 30 seconds, how
+  the sound goes: how loud, the longest waits, gaps. Gaps and a player that
+  stops taking sound are warnings at once.
+- Log lines of the sandboxed app say when they were written (UTC).
+
 ## [0.7.5] - 2026-12-17
 
 - Spotify Connect now uses the name you set in Matte under **Settings > System > Name**.

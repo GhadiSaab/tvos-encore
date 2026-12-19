@@ -10,7 +10,7 @@
 //! Sandboxed, Encore's folders are all `noexec` (decision 0037 in Matte):
 //! Soloist then runs from a sealed copy in memory ([`Config::from_memory`]).
 
-use std::io::{Read, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::net::SocketAddr;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
@@ -486,7 +486,8 @@ impl Run {
         self.child = None;
         let code = exit.code();
         let tail = log_tail(&self.paths.log);
-        log::warn!("encore: Soloist stopped ({exit})");
+        log::warn!("encore: Soloist stopped ({exit}) after {} s", self.started_at.elapsed().as_secs());
+        log_soloists_end(&self.config.data);
         if code == Some(EXIT_EXPIRED) {
             // Too old: get a new one now.
             let _ = std::fs::remove_file(&self.paths.checked);
@@ -529,8 +530,10 @@ impl Run {
             },
         };
         self.tell(Status::Starting);
+        let asked = Instant::now();
         match self.spawn(&exe) {
             Ok((child, ws)) => {
+                log::info!("encore: Soloist is up after {} ms (process {})", asked.elapsed().as_millis(), child.id());
                 self.child = Some(child);
                 self.started_at = Instant::now();
                 let _ = std::fs::write(exe.with_file_name(".worked"), b"");
@@ -540,6 +543,7 @@ impl Run {
             }
             Err(why) => {
                 log::error!("encore: starting Soloist: {why}");
+                log_soloists_end(&self.config.data);
                 self.failures += 1;
                 if self.failures >= 3 {
                     self.held = true;
@@ -718,16 +722,42 @@ fn wait_timeout(child: &mut Child, t: Duration) -> Option<std::process::ExitStat
 /// it runs from memory, which refuses the reporter's options. Soloist runs
 /// without it, and those lines are never why it stopped.
 fn log_tail(path: &Path) -> String {
-    let text = std::fs::read(path).unwrap_or_default();
-    let start = text.len().saturating_sub(2048);
+    let mut text = Vec::new();
+    if let Ok(mut f) = std::fs::File::open(path) {
+        let len = f.metadata().map_or(0, |m| m.len());
+        let _ = f.seek(SeekFrom::Start(len.saturating_sub(2048)));
+        let _ = f.take(2048).read_to_end(&mut text);
+    }
     let usage = format!("Try '{LOADER} --help'");
     let refused = format!("{LOADER}: unrecognized option '--type=crashpad-handler'");
-    String::from_utf8_lossy(&text[start..]).lines().filter(|l| !l.starts_with(&usage) && !l.starts_with(&refused)).collect::<Vec<_>>().join("\n")
+    String::from_utf8_lossy(&text).lines().filter(|l| !l.starts_with(&usage) && !l.starts_with(&refused)).collect::<Vec<_>>().join("\n")
+}
+
+/// The end of Soloist's log, in Encore's: Soloist's is a file in Encore's
+/// data, out of reach of who reads the app's log. Never with the key.
+pub fn log_soloists_end(data: &Path) {
+    let p = Paths::new(data, data);
+    for line in without_key(&log_tail(&p.log), read_key(&p).as_deref()).lines() {
+        log::info!("encore: soloist.log: {line}");
+    }
+}
+
+fn without_key(text: &str, key: Option<&str>) -> String {
+    match key {
+        Some(key) => text.replace(key, "(the key)"),
+        None => text.to_string(),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn soloists_log_is_told_without_the_key() {
+        assert_eq!(without_key("bad key abcdefgh1234!", Some("abcdefgh1234")), "bad key (the key)!");
+        assert_eq!(without_key("no network", None), "no network");
+    }
 
     #[test]
     fn the_crash_reporter_s_refusal_is_not_why_soloist_stopped() {
