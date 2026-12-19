@@ -634,7 +634,10 @@ mod tests {
         }
         let log = text(&log);
         assert_eq!(log.lines().count(), 3, "at 5, 35 and 65 s: {log}");
-        assert!(log.contains("INFO playing: 30.0 s of sound in 30.0 s, loudest -6 dB, longest wait 5 ms for Soloist, 0 ms for Matte's player, 0 gaps"), "{log}");
+        assert!(
+            log.contains("INFO playing: 30.0 s of sound in 30.0 s, loudest -6 dB, longest wait 5 ms for Soloist, 0 ms for Matte's player, 0 gaps"),
+            "{log}"
+        );
     }
 
     #[test]

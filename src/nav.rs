@@ -12,10 +12,10 @@ use matte_app::{Action, Tone};
 use slint::Global;
 use std::rc::Rc;
 use tvos_encore::catalog::{Item, Kind};
-use tvos_encore::trace;
 use tvos_encore::manager::{Ask, Status};
 use tvos_encore::soloist::{Command, Repeat};
 use tvos_encore::spotify::{Detail, Play, Shelf};
+use tvos_encore::trace;
 
 /// Where the viewer is.
 #[derive(Default)]

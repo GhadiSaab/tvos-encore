@@ -92,15 +92,13 @@ thread_local! {
 }
 
 fn with(f: impl FnOnce(&mut Encore)) {
-    ENCORE.with(|e| {
-        match e.try_borrow_mut() {
-            Ok(mut e) => {
-                if let Some(e) = e.as_mut() {
-                    f(e);
-                }
+    ENCORE.with(|e| match e.try_borrow_mut() {
+        Ok(mut e) => {
+            if let Some(e) = e.as_mut() {
+                f(e);
             }
-            Err(_) => log::warn!("encore: something was dropped: it came while Encore was busy with something else"),
         }
+        Err(_) => log::warn!("encore: something was dropped: it came while Encore was busy with something else"),
     });
 }
 

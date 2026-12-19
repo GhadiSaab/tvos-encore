@@ -272,19 +272,15 @@ fn open(shared: &Shared, gen: u64, rate: u32, channels: u16, cancel: &AtomicBool
         };
         match pipe {
             // A stale pipe is gone or never read: wait for the next one.
-            Pipe::Path(path) => {
-                match Writer::open(&path, rate, channels, left.min(OPEN_TIMEOUT), cancel) {
-                    Ok(w) => return Some(Out::Path(w)),
-                    Err(err) => trace::warn(format_args!("the stream's pipe: {err}")),
-                }
-            }
+            Pipe::Path(path) => match Writer::open(&path, rate, channels, left.min(OPEN_TIMEOUT), cancel) {
+                Ok(w) => return Some(Out::Path(w)),
+                Err(err) => trace::warn(format_args!("the stream's pipe: {err}")),
+            },
             // The player reads it already: the header, then the samples.
-            Pipe::File(mut f) => {
-                match io::Write::write_all(&mut f, &wav_header(rate, channels)) {
-                    Ok(()) => return Some(Out::File(f)),
-                    Err(err) => trace::warn(format_args!("the stream's pipe: {err}")),
-                }
-            }
+            Pipe::File(mut f) => match io::Write::write_all(&mut f, &wav_header(rate, channels)) {
+                Ok(()) => return Some(Out::File(f)),
+                Err(err) => trace::warn(format_args!("the stream's pipe: {err}")),
+            },
         }
         if std::time::Instant::now() >= deadline {
             return None;
