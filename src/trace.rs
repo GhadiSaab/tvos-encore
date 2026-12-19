@@ -137,7 +137,7 @@ fn decibels(peak: u16) -> String {
 }
 
 fn peak_of(s16le: &[u8]) -> u16 {
-    s16le.chunks_exact(2).map(|s| i16::from_le_bytes([s[0], s[1]]).unsigned_abs()).max().unwrap_or(0)
+    s16le.as_chunks::<2>().0.iter().map(|s| i16::from_le_bytes(*s).unsigned_abs()).max().unwrap_or(0)
 }
 
 #[derive(Default)]
