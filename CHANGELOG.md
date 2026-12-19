@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.7.6] - 2026-12-19
+
 - The log tells how music starts, step by step with times: what was asked,
   Spotify's answer, Soloist, the sound stream, Matte's player, the first
   sound. A start with no sound after 8 seconds says how far it got, with the
