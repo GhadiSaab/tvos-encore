@@ -205,6 +205,14 @@ impl Api {
         }
     }
 
+    /// An album with all its songs: Spotify sends the first 50 with it.
+    fn album(&self, id: &str) -> Result<FullAlbum> {
+        let mut a: FullAlbum = self.get(&format!("{BASE}/albums/{id}"))?;
+        let (sent, total) = (a.tracks.sent, a.tracks.total);
+        self.rest(&mut a.tracks.items, sent, total, 50, |at| format!("{BASE}/albums/{id}/tracks?limit=50&offset={at}"));
+        Ok(a)
+    }
+
     fn album_tracks(a: FullAlbum) -> (String, Vec<Item>) {
         let cover = tile_image(&a.images);
         let tracks = a
@@ -227,7 +235,7 @@ impl Api {
         let mut d = Detail { header: item.clone(), image_url: item.image_url.clone(), ..Default::default() };
         match item.kind {
             Kind::Album => {
-                let a: FullAlbum = self.get(&format!("{BASE}/albums/{id}"))?;
+                let a = self.album(&id)?;
                 let year = a.release_date.get(..4).unwrap_or_default().to_string();
                 let kind = match a.album_type.as_str() {
                     "single" => "Single",
@@ -346,7 +354,7 @@ impl Api {
                     d.meta = join_dot(&["Song", &album_name, date.get(..4).unwrap_or_default(), &clock(item.duration_ms)]);
                     // The rest of the album, to keep listening.
                     let album_id = album_uri.rsplit(':').next().unwrap_or_default();
-                    if let Ok(a) = self.get::<FullAlbum>(&format!("{BASE}/albums/{album_id}")) {
+                    if let Ok(a) = self.album(album_id) {
                         let (uri, tracks) = Self::album_tracks(a);
                         d.tracks = tracks;
                         d.context_uri = uri;
