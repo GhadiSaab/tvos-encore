@@ -14,6 +14,7 @@ use crate::{post, Encore};
 use matte_app::{Channel, ChannelKind, ContentItem, Tone};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 use tvos_encore::catalog::{self, Item, Kind};
 use tvos_encore::episodes::{Episodes, Progress};
 use tvos_encore::spotify::Catalog;
@@ -37,8 +38,9 @@ pub struct Home {
     published: HashMap<&'static str, Option<Channel>>,
     /// Pictures being made, by cover URL.
     making: HashSet<String>,
-    /// Covers whose picture couldn't be made: their card goes without.
-    failed: HashSet<String>,
+    /// Covers whose picture couldn't be made, and when: their card goes
+    /// without, for a while.
+    failed: HashMap<String, Instant>,
     /// A link that came before Soloist was up (a card picked on Home
     /// starts Encore with it): opened once it is.
     pending: Option<String>,
@@ -99,7 +101,11 @@ impl Encore {
         let dir = self.home_dir();
         let (title, items) = row(&self.music.recent.recent, &self.music.catalog, &self.music.episodes, self.account.signed_in());
         let mut wanted = HashSet::new();
-        let covers: Vec<String> = items.iter().map(|i| i.image_url.clone()).filter(|u| !u.is_empty() && !self.home.failed.contains(u)).collect();
+        let covers: Vec<String> = items
+            .iter()
+            .map(|i| i.image_url.clone())
+            .filter(|u| !u.is_empty() && self.home.failed.get(u).is_none_or(|at| at.elapsed() >= crate::images::RETRY))
+            .collect();
         for cover in covers {
             let path = picture_path(&dir, &cover);
             wanted.insert(path.clone());
@@ -112,7 +118,7 @@ impl Encore {
                 Some(bytes) => {
                     if let Err(err) = write_card(&bytes, &path) {
                         log::warn!("encore: a picture for Home: {err}");
-                        self.home.failed.insert(cover);
+                        self.home.failed.insert(cover, Instant::now());
                     }
                 }
                 None => self.make_picture(cover, path),
@@ -177,7 +183,7 @@ impl Encore {
                 e.home.making.remove(&cover);
                 if let Err(err) = made {
                     log::warn!("encore: a picture for Home: {err}");
-                    e.home.failed.insert(cover);
+                    e.home.failed.insert(cover, Instant::now());
                 }
                 e.publish_home();
             });

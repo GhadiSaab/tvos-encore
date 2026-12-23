@@ -9,6 +9,7 @@
 use matte_app::CacheStorage;
 use slint::{Rgb8Pixel, SharedPixelBuffer};
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Size {
@@ -50,6 +51,9 @@ type Key = (String, Size);
 pub const RUNNING: usize = 4;
 /// Pictures kept: about 50 MB of tiles at worst.
 const KEEP: usize = 150;
+/// How long a picture that failed is left alone before it's asked for
+/// again: the network may be back.
+pub const RETRY: Duration = Duration::from_secs(30);
 
 #[derive(Default)]
 pub struct Images {
@@ -57,7 +61,7 @@ pub struct Images {
     order: VecDeque<Key>,
     waiting: VecDeque<Key>,
     asked: HashSet<Key>,
-    failed: HashSet<String>,
+    failed: HashMap<String, Instant>,
     running: usize,
     /// Asked for since the last `start`: what's on screen and near it.
     wanted: HashSet<Key>,
@@ -71,7 +75,7 @@ impl Images {
     /// The picture if there is one; asked for if not. `demo:` pictures
     /// are drawn at once.
     pub fn want(&mut self, url: &str, size: Size) -> Option<Picture> {
-        if url.is_empty() || self.failed.contains(url) {
+        if url.is_empty() || self.failed.get(url).is_some_and(|at| at.elapsed() < RETRY) {
             return None;
         }
         let key = (url.to_string(), size);
@@ -130,7 +134,7 @@ impl Images {
             }
             Err(err) => {
                 log::warn!("encore: a picture: {err}");
-                self.failed.insert(key.0);
+                self.failed.insert(key.0, Instant::now());
             }
         }
     }
@@ -239,6 +243,20 @@ pub fn demo(url: &str, size: Size) -> Decoded {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cover_that_failed_is_asked_for_again_later() {
+        let mut images = Images::default();
+        let url = "https://i/a";
+        images.want(url, Size::Tile);
+        let job = images.start().remove(0);
+        images.finished(job, Err("offline".into()));
+        images.want(url, Size::Tile);
+        assert!(images.start().is_empty(), "not at once");
+        images.failed.insert(url.into(), Instant::now().checked_sub(RETRY).unwrap());
+        images.want(url, Size::Tile);
+        assert_eq!(images.start().len(), 1);
+    }
 
     #[test]
     fn covers_scrolled_past_before_their_turn_are_not_fetched() {

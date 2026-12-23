@@ -36,8 +36,9 @@
         title.textContent = "Sending to your TV…";
         await sendToTv(pairing, { code, client_id: pairing.own ? pairing.c : null });
         forgetPairing();
-        title.textContent = "You're signed in";
-        message.textContent = `Look at ${pairing.device || "your TV"}: your music is on its way. You can close this page.`;
+        // The TV has the code; whether Spotify takes it, only the TV knows.
+        title.textContent = "Sent to your TV";
+        message.textContent = `Look at ${pairing.device || "your TV"}: it signs in now, and says if something went wrong. You can close this page.`;
         return;
       }
 
