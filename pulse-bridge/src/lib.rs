@@ -21,7 +21,7 @@ use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use wire::Frame;
 
 /// A line in Soloist's log (its standard error), with the time, UTC. Never
@@ -655,6 +655,43 @@ struct Queue {
     started: bool,
     underflowed: bool,
     failed: bool,
+    unplayed: Unplayed,
+}
+
+/// The sound handed to Encore and not heard yet, by the clock: Encore, the
+/// pipe and Matte's player hold some of it after the queue here is empty.
+/// It has run out only once this has.
+struct Unplayed {
+    left: Duration,
+    at: Instant,
+    held: bool,
+}
+
+impl Unplayed {
+    fn new(now: Instant) -> Self {
+        Unplayed { left: Duration::ZERO, at: now, held: false }
+    }
+
+    fn left(&mut self, now: Instant) -> Duration {
+        if !self.held {
+            self.left = self.left.saturating_sub(now.saturating_duration_since(self.at));
+        }
+        self.at = now;
+        self.left
+    }
+
+    fn sent(&mut self, sound: Duration, now: Instant) {
+        self.left = self.left(now) + sound;
+    }
+
+    fn hold(&mut self, held: bool, now: Instant) {
+        self.left(now);
+        self.held = held;
+    }
+
+    fn clear(&mut self) {
+        self.left = Duration::ZERO;
+    }
 }
 
 impl Shared {
@@ -771,6 +808,7 @@ pub unsafe extern "C" fn pa_stream_new(c: *mut pa_context, _name: *const c_char,
             started: false,
             underflowed: false,
             failed: false,
+            unplayed: Unplayed::new(Instant::now()),
         }),
         cv: Condvar::new(),
         volume: Mutex::new(volume),
@@ -874,6 +912,8 @@ pub unsafe extern "C" fn pa_stream_connect_playback(
     {
         let mut q = shared.state.lock().unwrap();
         q.corked = flags & PA_STREAM_START_CORKED != 0;
+        let corked = q.corked;
+        q.unplayed.hold(corked, Instant::now());
         q.frames.push_back(Frame::Start { rate: spec.rate, channels: spec.channels as u16 });
         if q.corked {
             q.frames.push_back(Frame::Cork(true));
@@ -943,7 +983,21 @@ fn send_loop(shared: Arc<Shared>, mut sock: UnixStream, s: P<pa_stream>, jobs: A
                 if q.closed {
                     break;
                 }
-                q = shared.cv.wait_timeout(q, Duration::from_millis(200)).unwrap().0;
+                let mut wait = Duration::from_millis(200);
+                if q.started && !q.corked && !q.underflowed {
+                    let left = q.unplayed.left(Instant::now());
+                    if left.is_zero() {
+                        // Told only now: Soloist stops its sound and buffers
+                        // again when it hears of it.
+                        q.underflowed = true;
+                        drop(q);
+                        unsafe { post_from_sender(s, &jobs, |s| &s.underflow_cb) };
+                        q = shared.state.lock().unwrap();
+                        continue;
+                    }
+                    wait = wait.min(left);
+                }
+                q = shared.cv.wait_timeout(q, wait).unwrap().0;
             }
             if let Some(f) = q.frames.pop_front() {
                 f
@@ -954,10 +1008,9 @@ fn send_loop(shared: Arc<Shared>, mut sock: UnixStream, s: P<pa_stream>, jobs: A
                 if !q.started {
                     q.started = true;
                     tell = Some(|s| &s.started_cb);
-                } else if q.pcm.is_empty() && !q.underflowed {
-                    q.underflowed = true;
-                    tell = Some(|s| &s.underflow_cb);
                 }
+                let frames = (n / shared.out_frame()) as f64;
+                q.unplayed.sent(Duration::from_secs_f64(frames / shared.spec.rate as f64), Instant::now());
                 Frame::Pcm(chunk)
             } else {
                 // Closed, and everything sent.
@@ -1124,6 +1177,7 @@ pub unsafe extern "C" fn pa_stream_cork(s: *mut pa_stream, b: c_int, cb: pa_stre
         if q.corked != corked {
             say!("stream {}: {}", (*s).index, if corked { "held" } else { "goes on" });
             q.corked = corked;
+            q.unplayed.hold(corked, Instant::now());
             q.frames.push_back(Frame::Cork(corked));
         }
     }
@@ -1145,6 +1199,7 @@ pub unsafe extern "C" fn pa_stream_flush(s: *mut pa_stream, cb: pa_stream_succes
         let dropped = shared.queued_src(&q) as i64;
         say!("stream {}: emptied, {dropped} bytes dropped", (*s).index);
         q.pcm.clear();
+        q.unplayed.clear();
         q.read += dropped;
         q.started = false;
         q.frames.push_back(Frame::Flush);
