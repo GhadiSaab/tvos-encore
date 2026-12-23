@@ -54,6 +54,12 @@ fn picture_path(dir: &Path, cover: &str) -> PathBuf {
     dir.join(format!("{hex}.jpg"))
 }
 
+/// Whether a card's picture is made: a power cut soon after can leave its
+/// file empty, and that one is made again.
+fn is_made(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|m| m.len() > 0)
+}
+
 /// What a card says under it: Spotify's words, as Encore's own tiles.
 fn subtitle(item: &Item) -> String {
     if item.subtitle.is_empty() {
@@ -109,7 +115,7 @@ impl Encore {
         for cover in covers {
             let path = picture_path(&dir, &cover);
             wanted.insert(path.clone());
-            if path.exists() || self.home.making.contains(&cover) {
+            if is_made(&path) || self.home.making.contains(&cover) {
                 continue;
             }
             // A cover on the TV already (Now Playing showed it): its
@@ -152,7 +158,7 @@ impl Encore {
                     uri: item.uri.clone(),
                     // Its picture once made: the card gets it then.
                     image: Some(picture_path(dir, &item.image_url))
-                        .filter(|p| !item.image_url.is_empty() && p.exists())
+                        .filter(|p| !item.image_url.is_empty() && is_made(p))
                         .map(|p| p.to_string_lossy().into_owned()),
                     progress: match self.music.episodes.progress(item) {
                         Progress::Started { fraction, .. } => Some(fraction),
@@ -312,6 +318,17 @@ mod tests {
 
     fn item(uri: &str, kind: Kind) -> Item {
         Item { uri: uri.into(), kind, title: uri.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn a_card_a_power_cut_emptied_is_made_again() {
+        let path = std::env::temp_dir().join(format!("encore-card-{}.jpg", std::process::id()));
+        assert!(!is_made(&path), "no file");
+        std::fs::write(&path, b"").unwrap();
+        assert!(!is_made(&path), "an empty one");
+        std::fs::write(&path, b"a picture").unwrap();
+        assert!(is_made(&path));
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]
