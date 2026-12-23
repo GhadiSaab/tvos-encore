@@ -4,7 +4,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
 <meta name="color-scheme" content="dark">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src https://ntfy.sh">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src https://encore-relay.gsaab.dev">
 <title>Encore</title>
 <style>
   :root { font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif; --bg: #000; --card: #1c1c1e; --line: #38383a; --text: #f5f5f7; --dim: #98989d; --green: #1db954; --blue: #0a84ff; }
@@ -151,6 +151,7 @@
     show($("key-err"), "");
     if (key.length < 8 || /\s/.test(key)) return show($("key-err"), "That doesn't look like a key. Copy it again from Spotify's page.");
     $("key-send").disabled = true;
+    $("key-send").textContent = "Sending…";
     try {
       await sendToTv(pairing, { key });
       $("key").classList.add("done");
@@ -160,12 +161,15 @@
       show($("key-err"), `It didn't reach the TV: ${e.message} Try again.`);
     } finally {
       $("key-send").disabled = false;
+      $("key-send").textContent = "Send to the TV";
     }
   });
 
   function signIn(clientId, own) {
     const state = b64encode(crypto.getRandomValues(new Uint8Array(18)));
-    savePairing({ ...pairing, c: clientId, own, state });
+    if (!savePairing({ ...pairing, c: clientId, own, state })) {
+      return show($("account-err"), "This browser blocks site data, which signing in needs. Allow it for this page, or scan the code with another browser.");
+    }
     const u = new URL("https://accounts.spotify.com/authorize");
     Object.entries({ response_type: "code", client_id: clientId, redirect_uri: CALLBACK, scope: SCOPES, state, code_challenge_method: "S256", code_challenge: pairing.p, show_dialog: "true" })
       .forEach(([k, v]) => u.searchParams.set(k, v));
@@ -176,6 +180,7 @@
     show($("app-err"), "");
     if (!/^[0-9a-f]{32}$/i.test(id)) return show($("app-err"), "A Client ID is 32 letters and digits, at the top of your app's page.");
     $("app-send").disabled = true;
+    $("app-send").textContent = "Sending…";
     try {
       await sendToTv(pairing, { client_id: id });
       clientId = pairing.c = id;
@@ -188,6 +193,7 @@
       show($("app-err"), `It didn't reach the TV: ${e.message} Try again.`);
     } finally {
       $("app-send").disabled = false;
+      $("app-send").textContent = "Use this app";
     }
   });
   $("sign-in").addEventListener("click", () => signIn(clientId, clientId !== pairing.c));

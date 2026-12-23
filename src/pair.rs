@@ -1,6 +1,6 @@
 //! Setting up from a phone, on any network: the TV shows a QR code for a
 //! page on GitHub Pages; what the phone sends back (the Soloist key, the
-//! Spotify sign-in) goes through a public relay, ntfy.sh, on a random
+//! Spotify sign-in) goes through Encore's relay (relay/), on a random
 //! topic, sealed with AES-GCM under a key that only the QR code holds (it
 //! is in the address's `#` part, which browsers never send). The relay
 //! sees noise; the TV opens what it can and drops the rest.
@@ -11,15 +11,22 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
 use base64::Engine;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use std::io::{self, BufRead, BufReader, Read};
+use std::collections::HashSet;
+use std::io::{self, Read};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The phone's page.
 pub const PAGE: &str = "https://ghadisaab.github.io/tvos-encore/pair/";
 /// Where the phone's sealed messages wait for the TV.
-pub const RELAY: &str = "https://ntfy.sh";
+pub const RELAY: &str = "https://encore-relay.gsaab.dev";
+
+/// How often the TV looks: often while someone is likely setting up, then
+/// less, for a TV left on its QR code.
+const LOOK: Duration = Duration::from_secs(2);
+const LOOK_IDLE: Duration = Duration::from_secs(10);
+const IDLE_AFTER: Duration = Duration::from_secs(600);
 
 /// What the phone asks for: the steps its page shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,7 +64,7 @@ impl Pairing {
         let cipher = Aes256Gcm::new_from_slice(&key).map_err(io::Error::other)?;
         let stop = Arc::new(AtomicBool::new(false));
         let s = stop.clone();
-        std::thread::Builder::new().name("encore-pair".into()).spawn(move || listen(&topic, &cipher, &s, on))?;
+        std::thread::Builder::new().name("encore-pair".into()).spawn(move || listen(RELAY, &topic, &cipher, &s, on))?;
         Ok(Self { url, steps, verifier, stop })
     }
 
@@ -78,8 +85,8 @@ impl Pairing {
 
 impl Drop for Pairing {
     fn drop(&mut self) {
-        // The relay's thread notices at its next line (a keepalive comes
-        // every 45 s) and says nothing more.
+        // The relay's thread notices before it looks again, and says
+        // nothing more.
         self.stop.store(true, Ordering::SeqCst);
     }
 }
@@ -102,45 +109,64 @@ fn challenge(verifier: &str) -> String {
 }
 
 #[derive(Deserialize)]
-struct Event {
-    #[serde(default)]
+struct Waiting {
+    messages: Vec<Sealed>,
+}
+
+#[derive(Deserialize)]
+struct Sealed {
     id: String,
-    event: String,
-    #[serde(default)]
     message: String,
 }
 
-fn listen(topic: &str, cipher: &Aes256Gcm, stop: &AtomicBool, on: impl Fn(Message)) {
-    let agent = ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(10)).timeout_read(Duration::from_secs(70)).build();
-    let url = format!("{RELAY}/{topic}/json");
-    let mut since = "all".to_string();
+fn listen(relay: &str, topic: &str, cipher: &Aes256Gcm, stop: &AtomicBool, on: impl Fn(Message)) {
+    let agent = ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(10)).timeout(Duration::from_secs(20)).build();
+    let url = format!("{relay}/{topic}");
+    let (mut taken, mut unreadable) = (HashSet::new(), HashSet::new());
+    let mut active = Instant::now();
     while !stop.load(Ordering::SeqCst) {
-        match agent.get(&url).query("since", &since).call() {
-            Ok(r) => {
-                for line in BufReader::new(r.into_reader()).lines() {
-                    let Ok(line) = line else { break };
+        match look(&agent, &url) {
+            Ok(messages) => {
+                for Sealed { id, message } in messages {
                     if stop.load(Ordering::SeqCst) {
                         return;
                     }
-                    let Ok(e) = serde_json::from_str::<Event>(&line) else { continue };
-                    if e.event == "message" {
-                        since = e.id;
-                        match open(cipher, &e.message) {
-                            Some(m) => on(m),
-                            None => log::warn!("encore: a message on the pairing relay didn't open"),
-                        }
+                    if unreadable.contains(&id) {
+                        continue;
+                    }
+                    if !taken.contains(&id) {
+                        let Some(m) = open(cipher, &message) else {
+                            log::warn!("encore: a message on the pairing relay didn't open");
+                            unreadable.insert(id);
+                            continue;
+                        };
+                        active = Instant::now();
+                        on(m);
+                        taken.insert(id.clone());
+                    }
+                    // The phone waits for this. If it fails, the message is
+                    // still there at the next look, and only this is redone.
+                    if let Err(err) = agent.delete(&format!("{url}/{id}")).call() {
+                        log::warn!("encore: the pairing relay wasn't told a message arrived: {err}");
                     }
                 }
             }
             Err(err) => log::warn!("encore: the pairing relay: {err}"),
         }
-        for _ in 0..30 {
+        let next = Instant::now() + if active.elapsed() < IDLE_AFTER { LOOK } else { LOOK_IDLE };
+        while Instant::now() < next {
             if stop.load(Ordering::SeqCst) {
                 return;
             }
             std::thread::sleep(Duration::from_millis(100));
         }
     }
+}
+
+/// What waits on the relay for this TV.
+fn look(agent: &ureq::Agent, url: &str) -> Result<Vec<Sealed>, String> {
+    let body = agent.get(url).call().map_err(|e| e.to_string())?.into_string().map_err(|e| e.to_string())?;
+    serde_json::from_str::<Waiting>(&body).map(|w| w.messages).map_err(|e| e.to_string())
 }
 
 /// A sealed message: base64url of a 12-byte nonce, then the ciphertext.
@@ -213,6 +239,41 @@ mod tests {
         assert_eq!(open(&other, &sealed), None, "another TV's key");
         assert_eq!(open(&cipher, "not-base64!"), None);
         assert_eq!(open(&cipher, &B64.encode([0; 8])), None, "too short");
+    }
+
+    /// A relay that never forgets a message: the first DELETE fails.
+    #[test]
+    fn a_message_is_taken_once_and_the_relay_is_told() {
+        use std::io::{BufRead, BufReader, Write};
+        let cipher = Aes256Gcm::new_from_slice(&[1; 32]).unwrap();
+        let good = seal(&cipher, [9; 12], r#"{"key":"spak_abc123"}"#);
+        let body = format!(r#"{{"messages":[{{"id":"noise","message":"AAAA"}},{{"id":"good","message":"{good}"}}]}}"#);
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let relay = format!("http://{}", server.local_addr().unwrap());
+        let stop = Arc::new(AtomicBool::new(false));
+        let (got, messages) = std::sync::mpsc::channel();
+        let s = stop.clone();
+        let tv = std::thread::spawn(move || listen(&relay, "encore-ab", &cipher, &s, |m| got.send(m).unwrap()));
+        let mut asked = Vec::new();
+        while asked.len() < 4 {
+            let (mut c, _) = server.accept().unwrap();
+            let mut lines = BufReader::new(c.try_clone().unwrap()).lines().map(Result::unwrap);
+            let request = lines.next().unwrap();
+            lines.find(|l| l.is_empty());
+            let (status, body) = match request.starts_with("GET") {
+                true => ("200 OK", body.as_str()),
+                false if asked.len() == 1 => ("500 Oops", ""),
+                false => ("200 OK", ""),
+            };
+            asked.push(request.trim_end_matches(" HTTP/1.1").to_string());
+            if asked.len() == 4 {
+                stop.store(true, Ordering::SeqCst);
+            }
+            write!(c, "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+        }
+        tv.join().unwrap();
+        assert_eq!(asked, ["GET /encore-ab", "DELETE /encore-ab/good", "GET /encore-ab", "DELETE /encore-ab/good"]);
+        assert_eq!(messages.iter().map(|m| m.key.unwrap()).collect::<Vec<_>>(), ["spak_abc123"], "once, though seen twice");
     }
 
     #[test]

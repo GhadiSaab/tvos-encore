@@ -1,9 +1,12 @@
 // What the phone sends the TV: sealed with AES-GCM under the key from the
-// TV's QR code, then posted to the TV's random topic on ntfy.sh. The relay
-// only ever sees noise. See src/pair.rs for the TV's side.
+// TV's QR code, then posted to the TV's random topic on Encore's relay
+// (relay/). The relay only ever sees noise. See src/pair.rs for the TV's
+// side.
 "use strict";
 
-const RELAY = "https://ntfy.sh/";
+const RELAY = "https://encore-relay.gsaab.dev/";
+// How long the TV has to take a message: when idle it looks every 10 s.
+const TV_TAKES_MS = 30e3;
 const PAIRING = "encore-pairing";
 
 function b64decode(s) {
@@ -15,6 +18,7 @@ function b64encode(bytes) {
   return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
+// Resolves once the TV has the message, not merely the relay.
 async function sendToTv(pairing, message) {
   const key = await crypto.subtle.importKey("raw", b64decode(pairing.k), "AES-GCM", false, ["encrypt"]);
   const iv = crypto.getRandomValues(new Uint8Array(12));
@@ -22,13 +26,38 @@ async function sendToTv(pairing, message) {
   const body = new Uint8Array(12 + sealed.length);
   body.set(iv);
   body.set(sealed, 12);
-  const r = await fetch(RELAY + encodeURIComponent(pairing.t), { method: "POST", body: b64encode(body) });
-  if (!r.ok) throw new Error(`The relay answered ${r.status}.`);
+  const topic = RELAY + encodeURIComponent(pairing.t);
+  const { id } = await relay(topic, { method: "POST", body: b64encode(body) });
+  const until = Date.now() + TV_TAKES_MS;
+  while (Date.now() < until) {
+    await new Promise(r => setTimeout(r, 1000));
+    // A lost answer isn't a lost message: ask again.
+    const { waiting } = await relay(`${topic}/${id}`).catch(() => ({ waiting: true }));
+    if (!waiting) return;
+  }
+  throw new Error("The TV didn't answer. Check that Encore is up to date and showing its QR code.");
 }
 
-// The pairing outlives the trip to Spotify's sign-in page.
+async function relay(url, options) {
+  let r;
+  try {
+    r = await fetch(url, options);
+  } catch {
+    throw new Error("The relay can't be reached. Check your connection, or whether something blocks it.");
+  }
+  if (!r.ok) throw new Error(`The relay answered ${r.status}.`);
+  return r.json();
+}
+
+// The pairing outlives the trip to Spotify's sign-in page. False when the
+// browser keeps nothing (its site data is blocked).
 function savePairing(p) {
-  localStorage.setItem(PAIRING, JSON.stringify({ ...p, at: Date.now() }));
+  try {
+    localStorage.setItem(PAIRING, JSON.stringify({ ...p, at: Date.now() }));
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function loadPairing() {
@@ -41,5 +70,5 @@ function loadPairing() {
 }
 
 function forgetPairing() {
-  localStorage.removeItem(PAIRING);
+  try { localStorage.removeItem(PAIRING); } catch {}
 }

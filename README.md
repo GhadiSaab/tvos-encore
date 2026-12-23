@@ -114,11 +114,12 @@ you choose **Finish later**), so nobody takes the first tick for the end:
    start from the remote.
 
 The phone page lives on GitHub Pages (`docs/pair/`). What it sends back,
-the key or the sign-in code, goes through the public relay
-[ntfy.sh](https://ntfy.sh) on a random topic, sealed with AES-GCM under a
-key that only the QR code holds (after its `#`, which browsers never
-send). The relay sees only noise; the TV and the phone need not share a
-network.
+the key or the sign-in code, goes through a small relay ([relay/](relay/))
+on a random topic, sealed with AES-GCM under a key that only the QR code
+holds (after its `#`, which browsers never send). The relay sees only
+noise, and deletes it once the TV has it; the TV and the phone need not
+share a network. Don't share the QR code's address while setting up: it
+holds that key.
 
 | The code | The key is in, the rest to go |
 | --- | --- |

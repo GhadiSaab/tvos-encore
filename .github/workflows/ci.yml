@@ -34,6 +34,22 @@ jobs:
       - name: Tests (the bridge, a made-up Soloist end to end, headless renders)
         run: cargo test --locked --workspace
 
+  relay:
+    name: Pairing relay
+    runs-on: ubuntu-24.04
+    env:
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Run it and test it
+        run: |
+          npx --yes wrangler@4.177.0 dev -c relay/wrangler.toml --port 8787 > relay.log 2>&1 &
+          timeout 90 sh -c 'until curl -s -o /dev/null http://127.0.0.1:8787/; do sleep 1; done' || { cat relay.log; exit 1; }
+          node --test relay/test.mjs || { cat relay.log; exit 1; }
+
   msrv:
     name: Minimum Rust version
     runs-on: ubuntu-24.04

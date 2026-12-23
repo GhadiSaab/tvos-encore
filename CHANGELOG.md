@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+- Setting up from a phone works again: ntfy.sh, which carried the key and
+  the sign-in to the TV, now blocks web pages. Encore has its own relay,
+  which still can't read them. **Setting up or signing in needs this version.**
+- The phone's page says the TV has something once it really does, and says
+  so when the browser blocks what signing in needs.
+
 ## [0.7.6] - 2026-12-19
 
 - The log tells how music starts, step by step with times: what was asked,
