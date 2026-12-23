@@ -160,7 +160,7 @@ export component BrowseScreen inherits Rectangle {
         }
         if BrowseView.note != "": Text {
             x: 96px;
-            y: parent.top + (BrowseView.rows.length > 0 ? BrowseView.rows[BrowseView.rows.length - 1].y + (BrowseView.rows[BrowseView.rows.length - 1].kind == 0 ? 480px : 140px) : 40px);
+            y: parent.top + (BrowseView.rows.length > 0 ? BrowseView.rows[BrowseView.rows.length - 1].y + (BrowseView.rows[BrowseView.rows.length - 1].kind == 0 ? 480px : BrowseView.rows[BrowseView.rows.length - 1].kind == 3 ? 212px : 140px) : 40px);
             width: 1300px;
             text: BrowseView.note;
             color: Theme.text-2;

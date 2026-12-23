@@ -160,6 +160,10 @@ impl Encore {
         if query.is_empty() {
             return;
         }
+        // Only the account can search. (Links open all the same.)
+        if !self.account.signed_in() {
+            return self.app.flash("Sign in to Spotify to search", Tone::Info);
+        }
         let search = &mut self.music.search;
         search.history.retain(|q| !q.eq_ignore_ascii_case(&query));
         search.history.insert(0, query.clone());
@@ -173,7 +177,16 @@ impl Encore {
         if matte_app::headless() {
             return self.found(Ok(crate::demo::search(&query)));
         }
-        self.web(move |api| api.search(&query), |e, r| e.found(r));
+        let asked = query.clone();
+        self.web(
+            move |api| api.search(&query),
+            move |e, r| {
+                // Another search since: its answer is the one to show.
+                if e.music.search.query == asked {
+                    e.found(r);
+                }
+            },
+        );
     }
 
     fn found(&mut self, r: Result<Vec<Shelf>>) {
