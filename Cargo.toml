@@ -15,12 +15,15 @@ publish = false
 members = [".", "pulse-bridge"]
 
 [dependencies]
-# Matte's SDKs, all from one commit (bump them together). Installed the
+# Matte's SDKs, all from one commit (bump them together) but the last. Installed the
 # old way, Encore runs on matte-app; sandboxed (OCI), on matte-sdk and the
-# Slint platform in src/platform.rs.
+# Slint platform in src/sandboxed/platform.rs.
 matte-app = { git = "https://github.com/RichardDorian/Matte", rev = "9d26d50b364c8ce5f2b861383145aff1a01c936a" }
 matte-http = { git = "https://github.com/RichardDorian/Matte", rev = "9d26d50b364c8ce5f2b861383145aff1a01c936a" }
 matte-sdk = { git = "https://github.com/RichardDorian/Matte", rev = "9d26d50b364c8ce5f2b861383145aff1a01c936a" }
+# The same SDK after Matte renamed its APIs (org.matte.* to dev.mattetv.*):
+# Encore speaks to both (src/sandboxed/mod.rs).
+matte-sdk-mattetv = { package = "matte-sdk", git = "https://github.com/RichardDorian/Matte", rev = "01f55df128c3cf3d5239a06001b7a901dd20a2e0" }
 # Encore's values on /data and /cache when sandboxed: the store matte-app
 # keeps them in when it isn't.
 matte-storage = { git = "https://github.com/RichardDorian/Matte", rev = "9d26d50b364c8ce5f2b861383145aff1a01c936a" }

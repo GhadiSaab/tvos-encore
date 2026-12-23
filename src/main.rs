@@ -1,7 +1,7 @@
 //! Encore: Spotify on Matte (decision 0041 in Matte).
 //!
 //! The same program runs installed the old way (`matte-app`) or sandboxed
-//! (an OCI app on `matte-sdk`): `host.rs` is the difference.
+//! (an OCI app on `matte-sdk`): `host.rs` and `sandboxed/` are the difference.
 //!
 //! Spotify's Soloist plays: Encore downloads and runs it, hands its sound
 //! to Matte's audio stream and is its screen. Around it, a TV music app on
@@ -18,6 +18,9 @@
 //! changed), `images.rs` (covers), `work.rs` (threads for the network),
 //! `demo.rs` (made-up states for headless screenshots and tests).
 
+// `sandboxed/` compiles two files once for each of Matte's two SDKs.
+#![allow(clippy::duplicate_mod)]
+
 mod account;
 mod demo;
 mod draw;
@@ -26,11 +29,8 @@ mod host;
 mod images;
 mod music;
 mod nav;
-// Matte's file as it is: `platform::app` goes unused here, and its
-// handler's type is spelled out.
-#[allow(dead_code, clippy::type_complexity)]
-mod platform;
 mod player;
+mod sandboxed;
 mod work;
 
 use account::Account;

@@ -4,7 +4,7 @@
 #
 # Matte installs signed OCI artifacts only (decision 0060): CI pushes
 # Encore's to ghcr.io/ghadisaab/encore on each release, signed with
-# cosign.pub. It needs a Matte with org.matte.audio.v1.
+# cosign.pub. It needs a Matte with the audio API.
 
 format = 2
 name = "Encore for Matte"

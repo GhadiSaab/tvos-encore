@@ -1,0 +1,13 @@
+//! Matte up to 0.3.1: its APIs are named `org.matte.*`.
+
+use matte_sdk as sdk;
+
+// Matte's file as it is: `platform::app` goes unused here, and its
+// handler's type is spelled out.
+#[allow(dead_code, clippy::type_complexity)]
+#[path = "platform.rs"]
+mod platform;
+#[path = "system.rs"]
+mod system;
+
+pub use system::connect;

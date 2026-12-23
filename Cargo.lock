@@ -2461,6 +2461,17 @@ dependencies = [
 
 [[package]]
 name = "matte-api"
+version = "0.0.0-dev"
+source = "git+https://github.com/RichardDorian/Matte?rev=01f55df128c3cf3d5239a06001b7a901dd20a2e0#01f55df128c3cf3d5239a06001b7a901dd20a2e0"
+dependencies = [
+ "libc",
+ "log",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "matte-api"
 version = "0.2.0"
 source = "git+https://github.com/RichardDorian/Matte?rev=9d26d50b364c8ce5f2b861383145aff1a01c936a#9d26d50b364c8ce5f2b861383145aff1a01c936a"
 dependencies = [
@@ -2534,12 +2545,24 @@ dependencies = [
 
 [[package]]
 name = "matte-sdk"
+version = "0.0.0-dev"
+source = "git+https://github.com/RichardDorian/Matte?rev=01f55df128c3cf3d5239a06001b7a901dd20a2e0#01f55df128c3cf3d5239a06001b7a901dd20a2e0"
+dependencies = [
+ "libc",
+ "log",
+ "matte-api 0.0.0-dev",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "matte-sdk"
 version = "0.2.0"
 source = "git+https://github.com/RichardDorian/Matte?rev=9d26d50b364c8ce5f2b861383145aff1a01c936a#9d26d50b364c8ce5f2b861383145aff1a01c936a"
 dependencies = [
  "libc",
  "log",
- "matte-api",
+ "matte-api 0.2.0",
  "serde",
  "serde_json",
 ]
@@ -4561,7 +4584,8 @@ dependencies = [
  "matte-app",
  "matte-app-build",
  "matte-http",
- "matte-sdk",
+ "matte-sdk 0.0.0-dev",
+ "matte-sdk 0.2.0",
  "matte-storage",
  "png 0.18.1",
  "pulse-bridge",
