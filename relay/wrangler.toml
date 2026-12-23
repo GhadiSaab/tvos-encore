@@ -1,0 +1,23 @@
+# The pairing relay (see worker.js). Deploy: relay/README.md.
+name = "encore-relay"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = false
+preview_urls = false
+
+# A name of our own: the relay can move without updating the TVs.
+routes = [{ pattern = "encore-relay.gsaab.dev", custom_domain = true }]
+
+[[durable_objects.bindings]]
+name = "TOPICS"
+class_name = "Topic"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Topic"]
+
+# Messages sent, per address.
+[[ratelimits]]
+name = "SENDS"
+namespace_id = "1001"
+simple = { limit = 20, period = 60 }
