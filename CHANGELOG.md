@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.7.11] - 2026-12-23
+
 - Fast forward, rewind and quick skips no longer stop the music with "The
   sound couldn't start", or leave it silent for seconds: Encore asks Matte for
   one stream at a time, and only for the place you end at.
