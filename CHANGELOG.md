@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.7.8] - 2026-12-23
+
 - When Spotify ends the TV's session, Encore says so and offers to sign in
   again, instead of blaming the connection for ever.
 - A playlist or a row no longer goes missing when Spotify leaves something
