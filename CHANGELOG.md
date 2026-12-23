@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.7.9] - 2026-12-23
+
 - The music no longer stutters after a start, a skip or a seek: Spotify's
   player was told it had run out of sound while the TV still had some to play,
   and paused each time to load more.
