@@ -31,13 +31,13 @@ fn bridge_dir(scratch: &Path) -> PathBuf {
 /// The player's side: makes the pipe, reads it all.
 struct FakePlayer {
     dir: PathBuf,
-    paths: Mutex<mpsc::Sender<String>>,
+    paths: Mutex<mpsc::Sender<(u64, String)>>,
     heard: Arc<Mutex<Vec<u8>>>,
     calls: Arc<Mutex<Vec<String>>>,
 }
 
 impl Sink for FakePlayer {
-    fn start(&self, rate: u32, channels: u16) {
+    fn start(&self, gen: u64, rate: u32, channels: u16) {
         self.calls.lock().unwrap().push(format!("start {rate} {channels}"));
         let n = self.calls.lock().unwrap().len();
         let path = self.dir.join(format!("stream-{n}.wav"));
@@ -55,7 +55,7 @@ impl Sink for FakePlayer {
                 heard.lock().unwrap().extend_from_slice(&buf[..n]);
             }
         });
-        self.paths.lock().unwrap().send(path.to_string_lossy().into_owned()).unwrap();
+        self.paths.lock().unwrap().send((gen, path.to_string_lossy().into_owned())).unwrap();
     }
     fn pause(&self) {
         self.calls.lock().unwrap().push("pause".into());
@@ -115,8 +115,8 @@ fn encore_runs_soloist_talks_to_it_and_plays_its_sound() {
     let server = Arc::new(audio::Server::bind(&socket, player).unwrap());
     let s = server.clone();
     std::thread::spawn(move || {
-        while let Ok(p) = prx.recv() {
-            s.started(audio::Pipe::Path(p));
+        while let Ok((gen, p)) = prx.recv() {
+            s.started(gen, audio::Pipe::Path(p));
         }
     });
 

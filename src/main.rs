@@ -236,19 +236,8 @@ impl Encore {
                     self.dwell.stop();
                 }
             }
-            Event::AudioStarted(pipe) => {
-                trace::info("Matte's player gave the stream's pipe");
-                if let Some(a) = &self.player.audio {
-                    a.started(pipe);
-                }
-            }
-            Event::AudioEnded(None) => trace::info("Matte's player ended the stream"),
-            Event::AudioEnded(Some(err)) => {
-                trace::warn(format_args!("Matte's player ended the stream: {err}"));
-                // The player stopped it: tell the phone it is paused.
-                self.app.flash(err, matte_app::Tone::Warning);
-                self.player.send(tvos_encore::soloist::Command::Pause);
-            }
+            Event::AudioStarted(pipe) => self.audio_started(pipe),
+            Event::AudioEnded(why) => self.audio_ended(why),
             Event::Text { id, text } => self.text_entered(id, text),
             Event::Stop => self.shutdown(),
             _ => {}

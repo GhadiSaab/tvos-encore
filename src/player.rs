@@ -6,12 +6,14 @@ use crate::{exe_dir, post, Encore};
 use matte_app::Tone;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use tvos_encore::audio::{self, SinkCall};
 use tvos_encore::catalog::{self, Item, Kind};
 use tvos_encore::manager::{self, Ask, Config, Manager, Status};
 use tvos_encore::soloist::{Command, Event, Playback};
 use tvos_encore::spotify::Play;
 use tvos_encore::trace;
+use tvos_encore::turns::{self, Turns};
 use tvos_encore::ws::{self, News};
 
 /// Where the name phones show is kept.
@@ -23,6 +25,7 @@ pub struct Player {
     pub client: Option<ws::Client>,
     pub playback: Playback,
     pub audio: Option<audio::Server>,
+    turns: Turns,
     /// The name phones show.
     pub device_name: String,
     /// The expiry warning was shown this run.
@@ -34,7 +37,17 @@ pub struct Player {
 
 impl Player {
     pub fn new(device_name: String) -> Player {
-        Player { manager: None, status: Status::NeedKey, client: None, playback: Playback::default(), audio: None, device_name, warned: false, seek_to: None }
+        Player {
+            manager: None,
+            status: Status::NeedKey,
+            client: None,
+            playback: Playback::default(),
+            audio: None,
+            turns: Turns::default(),
+            device_name,
+            warned: false,
+            seek_to: None,
+        }
     }
 
     pub fn ask(&self, a: Ask) {
@@ -162,9 +175,62 @@ impl Encore {
 
     /// The bridge's stream, for the system's.
     fn sink(&mut self, call: SinkCall) {
+        let now = Instant::now();
+        for call in self.player.turns.call(call, now) {
+            self.ask_player(call);
+        }
+        if let Some(wait) = self.player.turns.due(now) {
+            slint::Timer::single_shot(wait + Duration::from_millis(5), || crate::with(|e| e.next_stream()));
+        }
+    }
+
+    /// The stream that waited for the last one, if its time has come.
+    fn next_stream(&mut self) {
+        for call in self.player.turns.check(Instant::now()) {
+            self.ask_player(call);
+        }
+    }
+
+    /// Matte gave a stream's pipe.
+    pub fn audio_started(&mut self, pipe: audio::Pipe) {
+        trace::info("Matte's player gave the stream's pipe");
+        match self.player.turns.started(Instant::now()) {
+            turns::News::Give(gen, call) => {
+                if let Some(a) = &self.player.audio {
+                    a.started(gen, pipe);
+                }
+                if let Some(call) = call {
+                    self.ask_player(call);
+                }
+            }
+            // Not wanted any more: this pipe closes unused.
+            turns::News::Ask(calls) => calls.into_iter().for_each(|c| self.ask_player(c)),
+            turns::News::Current => {}
+        }
+    }
+
+    /// Matte ended a stream; `err`: why, if it isn't as asked.
+    pub fn audio_ended(&mut self, err: Option<String>) {
+        let news = self.player.turns.ended(err.is_some(), Instant::now());
+        match (err, news) {
+            (Some(err), turns::News::Ask(calls)) => {
+                trace::info(format_args!("Matte's player ended a stream of no use any more: {err}"));
+                calls.into_iter().for_each(|c| self.ask_player(c));
+            }
+            (Some(err), _) => {
+                trace::warn(format_args!("Matte's player ended the stream: {err}"));
+                // The player stopped it: tell the phone it is paused.
+                self.app.flash(err, Tone::Warning);
+                self.player.send(Command::Pause);
+            }
+            (None, _) => trace::info("Matte's player ended the stream"),
+        }
+    }
+
+    fn ask_player(&self, call: SinkCall) {
         trace::info(format_args!("asking Matte's player: {call:?}"));
         match call {
-            SinkCall::Start { rate, channels } => self.app.audio_start(rate, channels),
+            SinkCall::Start { rate, channels, .. } => self.app.audio_start(rate, channels),
             SinkCall::Pause => self.app.audio_pause(),
             SinkCall::Resume => self.app.audio_resume(),
             SinkCall::Stop => self.app.audio_stop(),
@@ -276,7 +342,8 @@ impl Encore {
 
     /// Once a second: say what should play and doesn't, with the end of
     /// Soloist's own log, which may say why.
-    pub fn watch_playback(&self) {
+    pub fn watch_playback(&mut self) {
+        self.next_stream();
         if !trace::check() {
             return;
         }
