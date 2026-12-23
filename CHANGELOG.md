@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Covers no longer stay blank, in Encore and on Matte's home, after the TV
+  loses power just after they were first shown.
+
 ## [0.7.9] - 2026-12-23
 
 - The music no longer stutters after a start, a skip or a seek: Spotify's

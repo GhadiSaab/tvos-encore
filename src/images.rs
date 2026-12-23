@@ -162,7 +162,7 @@ pub fn fetch(url: &str, size: Size, cache: &CacheStorage) -> Result<Decoded, Str
 /// A cover's bytes: from the cache, or fetched and kept there.
 pub fn cover_bytes(url: &str, cache: &CacheStorage) -> Result<Vec<u8>, String> {
     let key = cache_key(url);
-    let bytes = match cache.get(&key).ok().flatten() {
+    let bytes = match cached_cover(url, cache) {
         Some(bytes) => bytes,
         None => {
             let bytes = tvos_encore::http::get(url, None, 8 << 20).map_err(|e| e.to_string())?;
@@ -175,9 +175,10 @@ pub fn cover_bytes(url: &str, cache: &CacheStorage) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-/// A cover, if it's on the TV already.
+/// A cover, if it's on the TV already. A power cut soon after it was kept
+/// leaves its file empty: that one isn't there, so it's fetched again.
 pub fn cached_cover(url: &str, cache: &CacheStorage) -> Option<Vec<u8>> {
-    cache.get(&cache_key(url)).ok().flatten()
+    cache.get(&cache_key(url)).ok().flatten().filter(|bytes| !bytes.is_empty())
 }
 
 /// A cover's name in the cache: its address, hashed (keys are letters,
@@ -277,6 +278,18 @@ mod tests {
         images.want("https://i/2", Size::Tile);
         assert_eq!(images.start(), [("https://i/2".to_string(), Size::Tile)]);
         assert!(images.start().is_empty(), "nothing else was kept waiting");
+    }
+
+    #[test]
+    fn a_cover_a_power_cut_emptied_is_not_there() {
+        let dir = std::env::temp_dir().join(format!("encore-covers-{}", std::process::id()));
+        let cache = CacheStorage::new(&dir);
+        let url = "https://i/a";
+        cache.set(&cache_key(url), b"").unwrap();
+        assert_eq!(cached_cover(url, &cache), None);
+        cache.set(&cache_key(url), b"a picture").unwrap();
+        assert_eq!(cached_cover(url, &cache).as_deref(), Some(&b"a picture"[..]));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
