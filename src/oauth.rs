@@ -88,10 +88,12 @@ impl Shared {
         let mut state = self.lock();
         state.refreshing = false;
         self.0 .1.notify_all();
-        let refreshed = result?;
+        // Signed in or out meanwhile: however this one went, it's the old
+        // account's.
         if state.generation != generation {
             return state.session.clone().map(|s| (s, false)).ok_or(Error::SignedOut);
         }
+        let refreshed = result?;
         state.session = Some(refreshed.clone());
         Ok((refreshed, true))
     }
@@ -207,6 +209,18 @@ mod tests {
         });
         assert_eq!(r, Err(Error::SignedOut));
         assert_eq!(shared.fresh(), Err(Error::SignedOut));
+    }
+
+    #[test]
+    fn a_refresh_refused_after_signing_in_again_leaves_the_new_session() {
+        let old = Session { client_id: "c".into(), access_token: "old".into(), refresh_token: "r".into(), expires_at: 0 };
+        let new = Session { access_token: "new".into(), expires_at: u64::MAX, ..old.clone() };
+        let shared = Shared::new(Some(old));
+        let r = shared.fresh_with(|_| {
+            shared.set(Some(new.clone()));
+            Err(Error::SignIn("spent".into()))
+        });
+        assert_eq!(r, Ok((new, false)));
     }
 
     #[test]

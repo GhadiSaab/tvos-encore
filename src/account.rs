@@ -10,7 +10,6 @@ use tvos_encore::error::Error;
 use tvos_encore::manager::{self, Ask, Status};
 use tvos_encore::oauth;
 use tvos_encore::pair::{self, Pairing, Steps};
-use tvos_encore::spotify::Catalog;
 
 /// Set once setting up was finished, or left for later.
 pub const SETUP_DONE_KEY: &str = "setup-done";
@@ -21,6 +20,9 @@ pub struct Account {
     /// Whether there is one: the UI thread's copy, never waiting on a
     /// refresh.
     signed_in: bool,
+    /// Bumped on every sign-in and sign-out: what was asked for one
+    /// account is never shown to the next.
+    pub generation: u64,
     /// The household's own Spotify app.
     pub client_id: String,
     /// The phone's page, listening, and its address for the QR code.
@@ -43,7 +45,16 @@ pub struct SetupStep {
 
 impl Account {
     pub fn new(session: Option<oauth::Session>, client_id: String, setup: bool) -> Account {
-        Account { signed_in: session.is_some(), session: oauth::Shared::new(session), client_id, pairing: None, url: String::new(), setup, changing_key: false }
+        Account {
+            signed_in: session.is_some(),
+            generation: 0,
+            session: oauth::Shared::new(session),
+            client_id,
+            pairing: None,
+            url: String::new(),
+            setup,
+            changing_key: false,
+        }
     }
 
     pub fn signed_in(&self) -> bool {
@@ -53,6 +64,7 @@ impl Account {
     /// Signed in with `session`, or out with `None`.
     pub fn set_session(&mut self, session: Option<oauth::Session>) {
         self.signed_in = session.is_some();
+        self.generation += 1;
         self.session.set(session);
     }
 
@@ -200,11 +212,8 @@ impl Encore {
         self.unpair();
         self.app.flash("The account was forgotten", Tone::Info);
         self.music.recent = Library::default();
-        self.music.catalog = Catalog::default();
-        self.music.fresh = false;
-        self.music.search = Default::default();
-        self.music.touch();
-        self.account.set_session(None);
+        self.music.search.history.clear();
+        self.switch_account(None);
         self.forget_cache();
         self.forget_home();
         self.nav.pages.clear();
@@ -228,16 +237,7 @@ impl Encore {
     /// Sign in, or out.
     pub fn spotify_account(&mut self) {
         if self.account.signed_in() {
-            self.account.set_session(None);
-            self.music.catalog = Catalog::default();
-            self.music.fresh = false;
-            self.music.search.results.clear();
-            self.music.touch();
-            self.forget_cache();
-            self.publish_home();
-            if let Err(err) = self.app.local_storage().remove(oauth::SESSION_KEY) {
-                log::warn!("encore: the sign-out couldn't be saved: {err}");
-            }
+            self.sign_out();
             self.app.flash("Signed out of Spotify", Tone::Info);
             return;
         }
@@ -245,6 +245,26 @@ impl Encore {
             self.pair(Steps { key: false, account: true });
         }
         self.open(Page::Account);
+    }
+
+    /// Another account's session, or none: nothing of the one before stays.
+    fn switch_account(&mut self, session: Option<oauth::Session>) {
+        self.account.set_session(session);
+        self.music.forget_account();
+        for page in &mut self.nav.pages {
+            if let Page::Detail(d) = page {
+                d.loading = false;
+            }
+        }
+    }
+
+    fn sign_out(&mut self) {
+        self.switch_account(None);
+        self.forget_cache();
+        self.publish_home();
+        if let Err(err) = self.app.local_storage().remove(oauth::SESSION_KEY) {
+            log::warn!("encore: the sign-out couldn't be saved: {err}");
+        }
     }
 
     /// The user's own Spotify app, from the phone: kept for signing in
@@ -272,7 +292,7 @@ impl Encore {
                         e.unpair();
                     }
                     e.save_session(&session);
-                    e.account.set_session(Some(session));
+                    e.switch_account(Some(session));
                     if !e.account.setup {
                         e.app.flash("Signed in to Spotify", Tone::Success);
                     }
@@ -310,9 +330,12 @@ impl Encore {
 
     /// A request couldn't get a session.
     pub fn session_failed(&mut self, err: &Error) {
-        if matches!(err, Error::SignIn(_)) {
-            // The refresh token is spent: the account has to sign in again.
+        if matches!(err, Error::SignIn(_)) && self.account.signed_in() {
+            // The refresh token is spent: the account has to sign in again,
+            // and the screens offer it once signed out.
             log::warn!("encore: the Spotify session ended: {err}");
+            self.sign_out();
+            self.app.notify("Spotify signed this TV out. Sign in again from Home.", Tone::Warning);
         }
     }
 }
