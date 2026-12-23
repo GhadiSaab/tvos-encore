@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.7.10] - 2026-12-23
+
 - Covers no longer stay blank, in Encore and on Matte's home, after the TV
   loses power just after they were first shown.
 
