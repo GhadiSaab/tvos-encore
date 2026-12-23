@@ -11,6 +11,7 @@ use crate::catalog::{Item, Kind};
 use crate::error::{Error, Result};
 use crate::http::{self, Body};
 use crate::trace;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use url::Url;
@@ -175,20 +176,20 @@ impl Api {
     }
 
     fn recent(&self) -> Result<Vec<Item>> {
-        let recent: RecentResponse = self.get(&format!("{BASE}/me/player/recently-played?limit=50"))?;
+        let recent: Vec<RecentEntry> = self.page(&format!("{BASE}/me/player/recently-played?limit=50"))?;
         let mut seen = std::collections::HashSet::new();
-        Ok(recent.items.into_iter().map(|p| p.track.into_item()).filter(|i| seen.insert(i.uri.clone())).collect())
+        Ok(recent.into_iter().map(|p| p.track.into_item()).filter(|i| seen.insert(i.uri.clone())).collect())
     }
 
-    fn page<T: for<'de> Deserialize<'de>>(&self, url: &str) -> Result<Vec<T>> {
+    fn page<T: DeserializeOwned>(&self, url: &str) -> Result<Vec<T>> {
         self.get::<ApiPage<T>>(url).map(|p| p.items)
     }
 
-    /// The rest of a list Spotify sends in pages, after `items` (its first
-    /// page): the other pages side by side, up to `MAX_LIST` in all.
-    fn rest<T: for<'de> Deserialize<'de> + Send>(&self, items: &mut Vec<T>, total: Option<u64>, step: usize, url: impl Fn(usize) -> String) {
+    /// The rest of a list Spotify sends in pages, after its first, `items`
+    /// (`sent` of them): the other pages side by side, up to `MAX_LIST` in all.
+    fn rest<T: DeserializeOwned + Send>(&self, items: &mut Vec<T>, sent: usize, total: Option<u64>, step: usize, url: impl Fn(usize) -> String) {
         let total = (total.unwrap_or(0) as usize).min(MAX_LIST);
-        let urls: Vec<String> = (items.len().max(1)..total).step_by(step).map(url).collect();
+        let urls: Vec<String> = (sent.max(1)..total).step_by(step).map(url).collect();
         let pages: Vec<_> = std::thread::scope(|s| {
             let running: Vec<_> = urls.iter().map(|u| s.spawn(move || self.page::<T>(u))).collect();
             running.into_iter().map(|h| joined(h.join())).collect()
@@ -255,8 +256,8 @@ impl Api {
                 // Spotify lists the songs of the viewer's own playlists only
                 // (`items`; `tracks` before 2026).
                 let first = p.items.or(p.tracks).unwrap_or_default();
-                let (total, mut entries) = (first.total, first.items);
-                self.rest(&mut entries, total, 50, |at| format!("{BASE}/playlists/{id}/items?limit=50&offset={at}&additional_types=track,episode"));
+                let (total, sent, mut entries) = (first.total, first.sent, first.items);
+                self.rest(&mut entries, sent, total, 50, |at| format!("{BASE}/playlists/{id}/items?limit=50&offset={at}&additional_types=track,episode"));
                 d.tracks = entries.into_iter().filter_map(|e| e.track.or(e.item)).filter_map(PlaylistTrack::into_item).collect();
                 let saves = p.followers.map(|f| f.total).unwrap_or(0);
                 let minutes = d.tracks.iter().map(|t| t.duration_ms).sum::<u64>() / 60_000;
@@ -331,7 +332,7 @@ impl Api {
             Kind::Collection => {
                 let page: ApiPage<SavedTrack> = self.get(&format!("{BASE}/me/tracks?limit=50"))?;
                 let mut saved = page.items;
-                self.rest(&mut saved, page.total, 50, |at| format!("{BASE}/me/tracks?limit=50&offset={at}"));
+                self.rest(&mut saved, page.sent, page.total, 50, |at| format!("{BASE}/me/tracks?limit=50&offset={at}"));
                 d.tracks = saved.into_iter().map(|s| s.track.into_item()).collect();
                 d.meta = join_dot(&["Playlist", &songs_and_minutes(page.total.unwrap_or(d.tracks.len() as u64), 0)]);
                 d.header = liked_songs();
@@ -406,7 +407,11 @@ impl Api {
     pub fn play_on(&self, device_name: &str, play: &Play, at_ms: u64) -> Result<()> {
         let devices: Devices = self.get(&format!("{BASE}/me/player/devices"))?;
         trace::info(format_args!("the account has {} devices to play on", devices.devices.len()));
-        let device = devices.devices.iter().find(|d| d.name.eq_ignore_ascii_case(device_name)).ok_or_else(|| Error::NotADevice(device_name.to_string()))?;
+        let device = devices
+            .devices
+            .iter()
+            .find(|d| !d.id.is_empty() && d.name.eq_ignore_ascii_case(device_name))
+            .ok_or_else(|| Error::NotADevice(device_name.to_string()))?;
         let body = match play {
             Play::Context { context_uri, offset_uri } if offset_uri.is_empty() => json!({"context_uri": context_uri}),
             Play::Context { context_uri, offset_uri } => json!({"context_uri": context_uri, "offset": {"uri": offset_uri}}),
@@ -420,9 +425,8 @@ impl Api {
         self.send("PUT", &format!("{BASE}/me/player/play?device_id={}", device.id), Some(body))
     }
 
-    fn get<T: for<'de> Deserialize<'de>>(&self, url: &str) -> Result<T> {
-        let bytes = http::get(url, Some(&self.token), LIMIT)?;
-        Ok(serde_json::from_slice(&bytes)?)
+    fn get<T: DeserializeOwned>(&self, url: &str) -> Result<T> {
+        read(&http::get(url, Some(&self.token), LIMIT)?)
     }
 
     fn send(&self, method: &str, url: &str, body: Option<Value>) -> Result<()> {
@@ -431,6 +435,25 @@ impl Api {
         // A write refused with 403 isn't about the account's list: say
         // what Spotify said.
         http::request(method, url, Some(&self.token), body, LIMIT).map(drop).map_err(Error::Http)
+    }
+}
+
+/// An answer of Spotify's. Any value may be null (a playlist without a
+/// description, a device without an ID): the same as not being there.
+fn read<T: DeserializeOwned>(bytes: &[u8]) -> Result<T> {
+    let mut value: Value = serde_json::from_slice(bytes)?;
+    drop_nulls(&mut value);
+    Ok(serde_json::from_value(value)?)
+}
+
+fn drop_nulls(value: &mut Value) {
+    match value {
+        Value::Object(fields) => {
+            fields.retain(|_, v| !v.is_null());
+            fields.values_mut().for_each(drop_nulls);
+        }
+        Value::Array(items) => items.iter_mut().for_each(drop_nulls),
+        _ => {}
     }
 }
 
@@ -517,42 +540,41 @@ struct SearchResponse {
 }
 
 #[derive(Deserialize)]
-struct RecentResponse {
-    #[serde(default)]
-    items: Vec<RecentEntry>,
-}
-
-#[derive(Deserialize)]
 struct RecentEntry {
     track: RawTrack,
 }
 
 struct ApiPage<T> {
     items: Vec<T>,
+    /// How many Spotify sent, those left out too: where the next page starts.
+    sent: usize,
     total: Option<u64>,
 }
 
 impl<T> Default for ApiPage<T> {
     fn default() -> Self {
-        Self { items: Vec::new(), total: None }
+        Self { items: Vec::new(), sent: 0, total: None }
     }
 }
 
-impl<'de, T: Deserialize<'de>> Deserialize<'de> for ApiPage<T> {
+/// An entry Encore can't read (a song gone from Spotify) is left out,
+/// and the rest of the list stays.
+impl<'de, T: DeserializeOwned> Deserialize<'de> for ApiPage<T> {
     fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
     where
         D: serde::Deserializer<'de>,
     {
         #[derive(Deserialize)]
-        #[serde(bound(deserialize = "T: Deserialize<'de>"))]
-        struct Page<T> {
+        struct Page {
             #[serde(default)]
-            items: Vec<T>,
+            items: Vec<Value>,
             #[serde(default)]
             total: Option<u64>,
         }
-        let page = Page::<T>::deserialize(deserializer)?;
-        Ok(Self { items: page.items, total: page.total })
+        let page = Page::deserialize(deserializer)?;
+        let read = |entry| serde_json::from_value(entry).map_err(|err| log::warn!("encore: an entry from Spotify left out: {err}")).ok();
+        let sent = page.items.len();
+        Ok(Self { sent, items: page.items.into_iter().filter_map(read).collect(), total: page.total })
     }
 }
 
@@ -963,6 +985,24 @@ mod tests {
         .unwrap();
         let items: Vec<Item> = p.items.unwrap().items.into_iter().filter_map(|e| e.track.or(e.item)).filter_map(PlaylistTrack::into_item).collect();
         assert_eq!(items.iter().map(|i| i.kind).collect::<Vec<_>>(), [Kind::Track, Kind::Episode]);
+    }
+
+    #[test]
+    fn a_null_or_an_odd_entry_never_costs_the_rest() {
+        let p: FullPlaylist = read(
+            br#"{"uri":"spotify:playlist:p","name":"Mine","description":null,"images":null,"owner":{"display_name":null},"items":{"items":[],"total":null}}"#,
+        )
+        .unwrap();
+        assert_eq!((p.name.as_str(), p.description.as_str()), ("Mine", ""));
+        let d: Devices = read(br#"{"devices":[{"id":null,"name":"Car"},{"id":"x","name":"TV"}]}"#).unwrap();
+        assert_eq!(d.devices.iter().map(|d| d.id.as_str()).collect::<Vec<_>>(), ["", "x"]);
+        let saved: ApiPage<SavedTrack> = read(br#"{"items":[{"track":null},{"track":{"uri":"spotify:track:a","name":"A"}}],"total":2}"#).unwrap();
+        assert_eq!(saved.sent, 2, "the next page starts after both");
+        assert_eq!(saved.items.iter().map(|s| s.track.name.as_str()).collect::<Vec<_>>(), ["A"]);
+        let recent: ApiPage<RecentEntry> = read(br#"{"items":[{"track":null},{"track":{"uri":"spotify:track:a","name":"A"}}]}"#).unwrap();
+        assert_eq!(recent.items.len(), 1);
+        let albums: ApiPage<Option<RawAlbum>> = read(br#"{"items":[null,{"uri":"spotify:album:a","release_date":null}]}"#).unwrap();
+        assert_eq!(albums.items.into_iter().flatten().count(), 1);
     }
 
     #[test]
