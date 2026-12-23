@@ -100,6 +100,19 @@ impl Music {
         }
     }
 
+    /// Everything of the account's: signed out, or another one in. What
+    /// played on this TV stays, and what was searched.
+    pub fn forget_account(&mut self) {
+        self.catalog = Catalog::default();
+        self.fresh = false;
+        self.loading = false;
+        self.error = None;
+        self.search = Search { history: std::mem::take(&mut self.search.history), ..Default::default() };
+        self.saved.clear();
+        self.pages = Pages::default();
+        self.touch();
+    }
+
     /// What the rows are made of changed.
     pub fn touch(&mut self) {
         self.version += 1;
@@ -131,10 +144,6 @@ impl Encore {
             |api| api.catalog(),
             |e, r| {
                 e.music.loading = false;
-                // Signed out meanwhile: this was the other account's.
-                if !e.account.signed_in() {
-                    return;
-                }
                 match r {
                     Ok(c) => {
                         if let Err(err) = e.app.cache_storage().set_json(CATALOG_KEY, &c) {
@@ -160,6 +169,10 @@ impl Encore {
         if query.is_empty() {
             return;
         }
+        // Only the account can search. (Links open all the same.)
+        if !self.account.signed_in() {
+            return self.app.flash("Sign in to Spotify to search", Tone::Info);
+        }
         let search = &mut self.music.search;
         search.history.retain(|q| !q.eq_ignore_ascii_case(&query));
         search.history.insert(0, query.clone());
@@ -173,7 +186,16 @@ impl Encore {
         if matte_app::headless() {
             return self.found(Ok(crate::demo::search(&query)));
         }
-        self.web(move |api| api.search(&query), |e, r| e.found(r));
+        let asked = query.clone();
+        self.web(
+            move |api| api.search(&query),
+            move |e, r| {
+                // Another search since: its answer is the one to show.
+                if e.music.search.query == asked {
+                    e.found(r);
+                }
+            },
+        );
     }
 
     fn found(&mut self, r: Result<Vec<Shelf>>) {
@@ -250,6 +272,24 @@ impl Encore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nothing_of_an_account_stays_for_the_next() {
+        let mut m = Music::new(Library::default(), vec!["lo-fi".into()]);
+        m.catalog.loaded = true;
+        (m.fresh, m.loading, m.error) = (true, true, Some(Error::NotListed));
+        m.saved.insert("spotify:track:a".into(), true);
+        m.pages.put("page-collection-".into(), Detail::default());
+        m.pages.fetching.insert("page-album-b".into());
+        (m.search.query, m.search.searching) = ("mira".into(), true);
+        let version = m.version;
+        m.forget_account();
+        assert!(!m.catalog.loaded && !m.fresh && !m.loading && m.error.is_none());
+        assert!(!m.is_saved("spotify:track:a") && m.pages.fresh("page-collection-").is_none() && m.pages.fetching.is_empty());
+        assert!(m.search.query.is_empty() && !m.search.searching);
+        assert_eq!(m.search.history, ["lo-fi"]);
+        assert!(m.version > version, "the rows are made again");
+    }
 
     #[test]
     fn pages_fetched_lately_are_kept_the_newest_two_dozen() {

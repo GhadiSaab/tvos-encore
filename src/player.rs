@@ -361,9 +361,7 @@ impl Encore {
     /// Start `play`; `at_ms` into its first song or episode (an episode
     /// resuming).
     pub fn play(&mut self, play: Play, fallback: String, shuffle: bool, at_ms: u64) {
-        if !self.player.playback.logged_in && !matte_app::headless() {
-            trace::warn(format_args!("can't play yet, Soloist isn't signed in ({:?}): {play:?}", self.player.status));
-            self.app.flash(format!("Pick “{}” once in Spotify on your phone first", self.player.device_name), Tone::Warning);
+        if !self.ready_to_play() {
             return;
         }
         trace::begin(format_args!("{play:?} from {at_ms} ms, shuffle {shuffle}"));
@@ -398,8 +396,21 @@ impl Encore {
         self.open(Page::now_playing());
     }
 
+    /// Whether Soloist can play; if not, says how to get there.
+    fn ready_to_play(&self) -> bool {
+        if self.player.playback.logged_in || matte_app::headless() {
+            return true;
+        }
+        trace::warn(format_args!("can't play yet, Soloist isn't signed in ({:?})", self.player.status));
+        self.app.flash(format!("Pick “{}” once in Spotify on your phone first", self.player.device_name), Tone::Warning);
+        false
+    }
+
     pub fn add_to_queue(&mut self, item: &Item) {
         if item.queueable() {
+            if !self.ready_to_play() {
+                return;
+            }
             self.player.send(Command::AddToQueue(item.uri.clone()));
             self.app.flash(format!("“{}” is up next", item.title), Tone::Success);
         }

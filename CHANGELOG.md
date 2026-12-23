@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+- When Spotify ends the TV's session, Encore says so and offers to sign in
+  again, instead of blaming the connection for ever.
+- A playlist or a row no longer goes missing when Spotify leaves something
+  out (a playlist without a description, a device without an ID).
+- Albums of more than 50 songs show them all.
+- Signing out forgets the likes and pages of the account too, and nothing of
+  it shows up for the next one.
+- Searching while signed out says to sign in, instead of "Searching…" for ever.
+- Covers that failed to load are tried again, a page that couldn't load says
+  so, and words no longer show on top of Home's green cards.
+- Play on Liked Songs waits for the list; adding to Up Next says when the TV
+  still has to be picked in Spotify.
+- The phone's page no longer says "You're signed in" before Spotify agreed.
+
 ## [0.7.7] - 2026-12-23
 
 - Setting up from a phone works again: ntfy.sh, which carried the key and

@@ -276,6 +276,18 @@ impl DetailPage {
         self.data.as_ref().filter(|d| !d.albums.is_empty()).map(|d| d.tracks.len())
     }
 
+    /// Under the header, when there's no list: what's going on, or why.
+    pub fn note(&self, signed_in: bool) -> &'static str {
+        let empty = self.data.as_ref().is_some_and(|x| x.tracks.is_empty() && x.albums.is_empty());
+        match self.header().kind {
+            _ if self.loading && self.data.is_none() => "Loading…",
+            _ if signed_in && self.data.is_none() => "This page couldn't load. Check the TV's connection, then open it again.",
+            Kind::Playlist if empty => "Spotify shows the songs of your own playlists only. Play starts this one all the same.",
+            Kind::Album | Kind::Show | Kind::Collection | Kind::Artist if empty => "Nothing here yet.",
+            _ => "",
+        }
+    }
+
     pub fn buttons(&self, signed_in: bool) -> Vec<Button> {
         let h = self.header();
         let mut b = vec![Button::Play];
@@ -831,6 +843,11 @@ impl Encore {
                         let first = tracks[0].clone();
                         (Play::Uris { uris: tracks, offset: 0 }, first)
                     }
+                    // Liked Songs have no URI: only their list plays.
+                    _ if h.uri.is_empty() => {
+                        let why = if d.loading { "Still loading: try again in a moment" } else { "There are no songs to play here" };
+                        return self.app.flash(why, Tone::Info);
+                    }
                     // Not loaded (signed out): Soloist plays the URI itself.
                     _ => (Play::Context { context_uri: h.uri.clone(), offset_uri: String::new() }, h.uri.clone()),
                 };
@@ -933,6 +950,18 @@ impl Encore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_that_didn_t_load_says_so() {
+        let Page::Detail(mut d) = Page::detail(Item { uri: "spotify:album:a".into(), kind: Kind::Album, ..Default::default() }) else { unreachable!() };
+        d.loading = true;
+        assert_eq!(d.note(true), "Loading…");
+        d.loading = false;
+        assert!(d.note(true).contains("couldn't load"));
+        assert_eq!(d.note(false), "", "signed out, nothing was asked");
+        d.data = Some(Detail { header: d.item.clone(), ..Default::default() });
+        assert_eq!(d.note(true), "Nothing here yet.");
+    }
 
     #[test]
     fn a_shelf_scrolls_to_keep_a_tile_either_side_of_the_focus() {

@@ -327,7 +327,8 @@ impl Encore {
     // -- Off the UI thread ----------------------------------------------
 
     /// Ask Spotify's Web API on the web pool (the shared session refreshed
-    /// first if it's old), then `done` on the UI thread. Nothing headless.
+    /// first if it's old), then `done` on the UI thread, unless the
+    /// account changed meanwhile. Nothing headless.
     pub fn web<T: Send + 'static>(
         &self,
         job: impl FnOnce(&spotify::Api) -> Result<T> + Send + 'static,
@@ -337,9 +338,11 @@ impl Encore {
             return;
         }
         let session = self.account.session.clone();
+        let generation = self.account.generation;
         self.web.run(move || {
             let result = session.fresh().map(|(s, refreshed)| (job(&spotify::Api::new(s.access_token.clone())), refreshed.then_some(s)));
             post(move |e| match result {
+                _ if e.account.generation != generation => log::info!("encore: an answer for the account before was dropped"),
                 Ok((r, refreshed)) => {
                     if let Some(s) = refreshed {
                         e.session_refreshed(s);

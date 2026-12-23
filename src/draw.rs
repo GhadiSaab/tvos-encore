@@ -359,14 +359,7 @@ impl Encore {
         } else {
             page.set_tint(kind_color(header.kind).darker(0.5));
         }
-        let empty = d.data.as_ref().is_some_and(|x| x.tracks.is_empty() && x.albums.is_empty());
-        let note = match header.kind {
-            _ if d.loading && d.data.is_none() => "Loading…",
-            Kind::Playlist if empty => "Spotify shows the songs of your own playlists only. Play starts this one all the same.",
-            Kind::Album | Kind::Show | Kind::Collection | Kind::Artist if empty => "Nothing here yet.",
-            _ => "",
-        };
-        page.set_note(note.into());
+        page.set_note(d.note(self.account.signed_in()).into());
         page.set_on_list(d.on_list);
         page.set_focus(d.focus as i32);
         let numbered = header.kind == Kind::Album || (header.kind == Kind::Track && d.data.as_ref().is_some_and(|x| !x.context_uri.is_empty()));

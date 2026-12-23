@@ -254,6 +254,8 @@ pub fn step(e: &mut Encore, name: &str) -> bool {
             e.music.catalog = Default::default();
             e.music.error = Some(Error::NotListed);
         }
+        // As before, the TV not picked yet.
+        "unpaired-demo" => feed(e, r#"{"type": "auth_state", "logged_in": false, "is_active": false, "device_name": "Living room"}"#),
         // A phone picked it: a track plays, with what comes next.
         "playing-demo" | "expiring-demo" => {
             step(e, "home-demo");

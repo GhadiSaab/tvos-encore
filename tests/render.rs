@@ -141,6 +141,9 @@ fn search_finds_music_and_opens_links() {
     assert!(keyboard(&log).contains(r#""title":"Search Spotify or paste a link""#), "{log}");
     let (_, log) = render("search-song", "playing-demo back right ok type:neon ok");
     assert!(log.contains(r#"offset_uri: "spotify:track:neonrain""#), "{log}");
+    // Signed out, nothing would ever come back: it says to sign in.
+    let (_, log) = render("search-signed-out", "waiting-demo right ok type:neon");
+    assert!(log.contains("Sign in to Spotify to search"), "{log}");
     let (_, log) = render("search-link", "playing-demo back right ok type:https://open.spotify.com/album/4aawyAB9vmqN3uQ7FjRGTy ok");
     assert!(log.contains(r#"PlayUri("spotify:album:4aawyAB9vmqN3uQ7FjRGTy")"#), "{log}");
     // A recent search, again.
@@ -214,6 +217,12 @@ fn trouble_is_said_with_a_way_out() {
     // Never paired: Home says how, before anything else.
     let (p, _) = render("pair", "waiting-demo down");
     assert_eq!(pixel(&p, 90, 240), FOCUS, "the pairing card's focus ring");
+    // Words under the cards, never on them: a card is green, words light.
+    let (p, _) = render("card-note", "not-listed-demo unpaired-demo");
+    let screen = load(&p);
+    let words = |from: usize, to: usize| (from..to).any(|y| (96..600).any(|x| screen[(y * 1920 + x) * 3] > 120));
+    assert!(!words(292, 326), "words over the card");
+    assert!(words(340, 420), "the words show under it");
 }
 
 #[test]
