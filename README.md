@@ -210,7 +210,7 @@ From Matte: **App Store** > Encore > Install. Or add this repository in
 Encore is a sandboxed Matte app, `ghcr.io/ghadisaab/encore`, signed with
 [`cosign.pub`](cosign.pub): it runs in its own container, with no access
 to the rest of the TV. It needs a Matte with the audio stream for
-sandboxed apps (`org.matte.audio.v1`,
+sandboxed apps (`audio`,
 [RichardDorian/Matte#146](https://github.com/RichardDorian/Matte/pull/146)).
 Soloist runs from memory there: nothing an app writes may run.
 

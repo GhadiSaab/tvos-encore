@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+- The music no longer stutters after a start, a skip or a seek: Spotify's
+  player was told it had run out of sound while the TV still had some to play,
+  and paused each time to load more.
+- Encore starts on the next Matte too, which renamed what apps talk to it
+  with (`org.matte.*` is now `dev.mattetv.*`): older versions close at once
+  there. **Update Encore before Matte.** It still runs on today's Matte.
+
 ## [0.7.8] - 2026-12-23
 
 - When Spotify ends the TV's session, Encore says so and offers to sign in

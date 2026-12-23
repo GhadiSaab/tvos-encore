@@ -158,7 +158,7 @@ jobs:
             echo
             echo "From Matte: **App Store** > Encore > Install."
             echo
-            echo "Sandboxed: \`ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/encore:$version\` for x86-64 and ARM64 (Raspberry Pi), signed with \`cosign.pub\` in this repository. It needs a Matte with \`org.matte.audio.v1\`."
+            echo "Sandboxed: \`ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/encore:$version\` for x86-64 and ARM64 (Raspberry Pi), signed with \`cosign.pub\` in this repository. It needs a Matte with the audio stream for sandboxed apps."
             echo
             echo "By hand: unpack the archive into \`/data/apps/dev.ghadisaab.encore/\` on the box's data partition and restart it."
             echo
