@@ -13,4 +13,5 @@ pub mod pair;
 pub mod soloist;
 pub mod spotify;
 pub mod trace;
+pub mod turns;
 pub mod ws;

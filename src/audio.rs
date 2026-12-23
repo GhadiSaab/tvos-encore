@@ -14,8 +14,8 @@ use std::io;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 /// The stream's pipe, as the system gives it ([`Server::started`]).
@@ -46,9 +46,9 @@ impl Out {
 
 /// What the bridge's streams ask of the system's audio stream. In the
 /// app, these are the host's `audio_*`; the stream's pipe comes back
-/// through [`Server::started`].
+/// through [`Server::started`], with the generation it was asked for.
 pub trait Sink: Send + Sync + 'static {
-    fn start(&self, rate: u32, channels: u16);
+    fn start(&self, gen: u64, rate: u32, channels: u16);
     fn pause(&self);
     fn resume(&self);
     fn stop(&self);
@@ -56,14 +56,16 @@ pub trait Sink: Send + Sync + 'static {
 
 /// The socket the bridge connects to.
 pub struct Server {
-    paths: Sender<Pipe>,
+    shared: Arc<Shared>,
     path: PathBuf,
     closed: Arc<AtomicBool>,
 }
 
 struct Shared {
     sink: Box<dyn Sink>,
-    paths: Mutex<Receiver<Pipe>>,
+    /// The last pipe the system gave, and the generation it is for.
+    pipe: Mutex<Option<(u64, Pipe)>>,
+    given: Condvar,
     /// The stream's generation and its format (`None`: no stream).
     current: Mutex<(u64, Option<(u32, u16)>)>,
     next_gen: AtomicU64,
@@ -80,30 +82,36 @@ impl Server {
             std::fs::create_dir_all(dir)?;
         }
         let listener = UnixListener::bind(socket)?;
-        let (tx, rx) = mpsc::channel();
-        let shared = Arc::new(Shared { sink: Box::new(sink), paths: Mutex::new(rx), current: Mutex::new((0, None)), next_gen: AtomicU64::new(1) });
+        let shared = Arc::new(Shared {
+            sink: Box::new(sink),
+            pipe: Mutex::new(None),
+            given: Condvar::new(),
+            current: Mutex::new((0, None)),
+            next_gen: AtomicU64::new(1),
+        });
         let closed = Arc::new(AtomicBool::new(false));
-        let c = closed.clone();
+        let (c, accepting) = (closed.clone(), shared.clone());
         std::thread::Builder::new().name("encore-audio".into()).spawn(move || {
             for conn in listener.incoming() {
                 if c.load(Ordering::SeqCst) {
                     return;
                 }
                 let Ok(conn) = conn else { continue };
-                let s = shared.clone();
+                let s = accepting.clone();
                 std::thread::spawn(move || serve(s, conn));
             }
         })?;
-        Ok(Server { paths: tx, path: socket.to_path_buf(), closed })
+        Ok(Server { shared, path: socket.to_path_buf(), closed })
     }
 
     pub fn socket(&self) -> &Path {
         &self.path
     }
 
-    /// The system opened the stream asked for: its pipe.
-    pub fn started(&self, pipe: Pipe) {
-        let _ = self.paths.send(pipe);
+    /// The system opened the stream asked for as `gen`: its pipe.
+    pub fn started(&self, gen: u64, pipe: Pipe) {
+        *self.shared.pipe.lock().unwrap() = Some((gen, pipe));
+        self.shared.given.notify_all();
     }
 }
 
@@ -121,8 +129,6 @@ impl Shared {
     fn begin(&self, format: Option<(u32, u16)>) -> u64 {
         let gen = self.next_gen.fetch_add(1, Ordering::SeqCst);
         *self.current.lock().unwrap() = (gen, format);
-        // Pipes given for an older stream are stale.
-        while self.paths.lock().unwrap().try_recv().is_ok() {}
         gen
     }
 }
@@ -160,7 +166,7 @@ fn serve(shared: Arc<Shared>, mut conn: UnixStream) {
                 if open {
                     shared.sink.stop();
                 }
-                shared.sink.start(rate, channels);
+                shared.sink.start(gen, rate, channels);
                 open = true;
             }
             Frame::Pcm(bytes) => {
@@ -183,7 +189,7 @@ fn serve(shared: Arc<Shared>, mut conn: UnixStream) {
                     trace::stream(rate, channels, true);
                     gen = shared.begin(format);
                     shared.sink.stop();
-                    shared.sink.start(rate, channels);
+                    shared.sink.start(gen, rate, channels);
                     open = true;
                 }
             }
@@ -227,6 +233,8 @@ fn write_loop(shared: Arc<Shared>, rx: Receiver<(u64, Vec<u8>)>) {
         }
         let Some((rate, channels)) = format else { continue };
         if writer.as_ref().map(|w| w.0) != Some(gen) {
+            // The last stream's pipe closes first: the player can't stop a
+            // stream while it waits for its samples.
             writer = None;
             let asked = Instant::now();
             match open(&shared, gen, rate, channels, &cancel) {
@@ -265,10 +273,18 @@ fn open(shared: &Shared, gen: u64, rate: u32, channels: u16, cancel: &AtomicBool
     let deadline = std::time::Instant::now() + OPEN_TIMEOUT;
     loop {
         let left = deadline.saturating_duration_since(std::time::Instant::now());
-        let pipe = match shared.paths.lock().unwrap().recv_timeout(left.min(Duration::from_millis(100))) {
-            Ok(p) => p,
-            Err(RecvTimeoutError::Timeout) if !left.is_zero() && shared.current.lock().unwrap().0 == gen => continue,
-            Err(_) => return None,
+        // Only this stream's: a later one's stays for its own turn.
+        let given = {
+            let slot = shared.pipe.lock().unwrap();
+            let wait = left.min(Duration::from_millis(100));
+            let (mut slot, _) = shared.given.wait_timeout_while(slot, wait, |p| p.as_ref().is_none_or(|(g, _)| *g != gen)).unwrap();
+            slot.take_if(|(g, _)| *g == gen)
+        };
+        let Some((_, pipe)) = given else {
+            if left.is_zero() || shared.current.lock().unwrap().0 != gen {
+                return None;
+            }
+            continue;
         };
         match pipe {
             // A stale pipe is gone or never read: wait for the next one.
@@ -294,7 +310,7 @@ pub type Post = Arc<dyn Fn(SinkCall) + Send + Sync>;
 /// What the sink asks, for the UI thread to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SinkCall {
-    Start { rate: u32, channels: u16 },
+    Start { gen: u64, rate: u32, channels: u16 },
     Pause,
     Resume,
     Stop,
@@ -304,8 +320,8 @@ pub enum SinkCall {
 pub struct Posting(pub Post);
 
 impl Sink for Posting {
-    fn start(&self, rate: u32, channels: u16) {
-        (self.0)(SinkCall::Start { rate, channels })
+    fn start(&self, gen: u64, rate: u32, channels: u16) {
+        (self.0)(SinkCall::Start { gen, rate, channels })
     }
     fn pause(&self) {
         (self.0)(SinkCall::Pause)
@@ -331,13 +347,13 @@ mod tests {
     }
 
     impl Sink for Arc<Sandboxed> {
-        fn start(&self, _rate: u32, _channels: u16) {
+        fn start(&self, gen: u64, _rate: u32, _channels: u16) {
             let mut fds = [0; 2];
             assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
             let (r, w) = unsafe { (std::fs::File::from_raw_fd(fds[0]), std::fs::File::from_raw_fd(fds[1])) };
             *self.reader.lock().unwrap() = Some(r);
             let server = self.server.lock().unwrap().clone().unwrap();
-            server.started(Pipe::File(w));
+            server.started(gen, Pipe::File(w));
         }
         fn pause(&self) {}
         fn resume(&self) {}

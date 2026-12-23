@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Fast forward, rewind and quick skips no longer stop the music with "The
+  sound couldn't start", or leave it silent for seconds: Encore asks Matte for
+  one stream at a time, and only for the place you end at.
+
 ## [0.7.10] - 2026-12-23
 
 - Covers no longer stay blank, in Encore and on Matte's home, after the TV
