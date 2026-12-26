@@ -257,6 +257,31 @@ fn setting_up_stays_until_every_step_is_done() {
 }
 
 #[test]
+fn the_phone_s_page_asks_only_for_what_is_left_and_closes_after() {
+    // What became of the phone's page, in order, once each.
+    let pages = |log: &str| {
+        let mut p: Vec<String> = log.lines().filter_map(|l| l.split("encore: the phone's page ").nth(1)).map(String::from).collect();
+        p.dedup();
+        p
+    };
+    let both = "asks for: Steps { key: true, account: true }";
+    let key = "asks for: Steps { key: true, account: false }";
+    let sign_in = "asks for: Steps { key: false, account: true }";
+    // Setting up, the key typed on the TV: the sign-in is left.
+    let (_, log) = render("page-key-typed", "ok type:abcdefgh1234");
+    assert_eq!(pages(&log), [both, sign_in], "{log}");
+    // Something that isn't a key changes nothing.
+    let (_, log) = render("page-not-a-key", "ok type:no");
+    assert_eq!(pages(&log), [both], "{log}");
+    // Left for later, signed out: nobody listens any more.
+    let (_, log) = render("page-later", "setup-key-demo back");
+    assert_eq!(pages(&log), [both, sign_in, "is closed"], "{log}");
+    // Another key from Settings, signed out: only the key, then closed.
+    let (_, log) = render("page-new-key", "waiting-demo right right right down down down ok ok type:abcdefgh1234");
+    assert_eq!(pages(&log).split_off(pages(&log).len() - 2), [key, "is closed"], "{log}");
+}
+
+#[test]
 fn a_song_is_remembered_with_its_name_which_soloist_tells_after_its_uri() {
     // Soloist tells a new song's URI first, its name a moment later.
     let bare = message("track-bare", r#"{"type":"track_changed","item":{"uri":"spotify:track:later","entity_type":"track"}}"#);

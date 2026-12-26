@@ -14,6 +14,9 @@ use tvos_encore::pair::{self, Pairing, Steps};
 /// Set once setting up was finished, or left for later.
 pub const SETUP_DONE_KEY: &str = "setup-done";
 
+/// The phone's page for signing in alone.
+const SIGN_IN: Steps = Steps { key: false, account: true };
+
 pub struct Account {
     /// The session every Web API request uses (see `oauth::Shared`).
     pub session: oauth::Shared,
@@ -69,6 +72,9 @@ impl Account {
     }
 
     fn unpair(&mut self) {
+        if !self.url.is_empty() {
+            log::info!("encore: the phone's page is closed");
+        }
         self.pairing = None;
         self.url.clear();
     }
@@ -85,19 +91,26 @@ impl Encore {
             && matches!(self.player.status, Status::Downloading { .. } | Status::Starting | Status::Running { .. })
         {
             // Back in the middle of setting up: the phone's steps left.
-            self.pair(Steps { key: false, account: true });
+            self.pair(SIGN_IN);
         }
     }
 
-    /// The setup screen's QR code: the key, and the sign-in if not yet.
+    /// The setup screen's QR code: the key, and, setting up, the sign-in if
+    /// not yet.
     fn open_setup_page(&mut self) {
-        if !self.account.pairing.as_ref().is_some_and(|p| p.steps().key) {
-            self.pair(Steps { key: true, account: !self.account.signed_in() });
+        self.pair_for(Steps { key: true, account: self.account.setup && !self.account.signed_in() });
+    }
+
+    /// Listen for the phone, unless its page asks for just that already.
+    fn pair_for(&mut self, steps: Steps) {
+        if self.account.pairing.as_ref().map(Pairing::steps) != Some(steps) {
+            self.pair(steps);
         }
     }
 
     /// Listen for the phone, asking it for `steps`.
     fn pair(&mut self, steps: Steps) {
+        log::info!("encore: the phone's page asks for: {steps:?}");
         self.account.pairing = None;
         if matte_app::headless() {
             self.account.url = crate::demo::PAIR_URL.into();
@@ -122,7 +135,7 @@ impl Encore {
     /// What the phone sent.
     fn paired(&mut self, m: pair::Message) {
         if let Some(key) = m.key {
-            self.key(key);
+            self.save_key(key);
         }
         if let Some(id) = m.client_id.map(|c| c.trim().to_string()).filter(|c| !c.is_empty()) {
             self.save_client_id(id);
@@ -132,14 +145,25 @@ impl Encore {
         }
     }
 
-    /// A key, from the phone or the keyboard.
+    /// A key typed on the TV.
     pub fn key(&mut self, key: String) {
+        // Setting up, the phone's page still asks for it: only signing in is
+        // left. (A key from the phone keeps its page: the sign-in comes from
+        // there next, for the same code.)
+        if self.save_key(key) && self.account.setup && !self.account.signed_in() {
+            self.pair_for(SIGN_IN);
+        }
+    }
+
+    /// A key, from the phone or the keyboard; whether it looks like one.
+    fn save_key(&mut self, key: String) -> bool {
         if !manager::plausible_key(&key) {
             self.app.flash("That doesn't look like a key", Tone::Warning);
-            return;
+            return false;
         }
         self.account.changing_key = false;
-        if self.account.signed_in() {
+        // Nothing more to ask the phone for.
+        if !self.account.setup || self.account.signed_in() {
             self.unpair();
         }
         // Setting up, the steps on screen say so.
@@ -147,6 +171,7 @@ impl Encore {
             self.app.flash("Key saved", Tone::Success);
         }
         self.player.ask(Ask::Key(key));
+        true
     }
 
     pub fn change_key(&mut self) {
@@ -195,9 +220,7 @@ impl Encore {
     /// Setting up is over, done or left for later: Home.
     pub fn finish_setup(&mut self) {
         self.account.setup = false;
-        if !self.player.need_key() && self.account.signed_in() {
-            self.unpair();
-        }
+        self.unpair();
         if let Err(err) = self.app.local_storage().set(SETUP_DONE_KEY, b"1") {
             log::warn!("encore: setting up couldn't be marked done: {err}");
         }
@@ -247,9 +270,7 @@ impl Encore {
             self.app.flash("Signed out of Spotify", Tone::Info);
             return;
         }
-        if !self.account.pairing.as_ref().is_some_and(|p| p.steps().account) {
-            self.pair(Steps { key: false, account: true });
-        }
+        self.pair_for(SIGN_IN);
         self.open(Page::Account);
     }
 
