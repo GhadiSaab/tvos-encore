@@ -173,36 +173,43 @@ impl Library {
 }
 
 /// A share link or Spotify URI to the canonical `spotify:<kind>:<id>` form.
+/// Matte routes links whatever the case of their scheme and host: so here.
 pub fn spotify_uri(input: &str) -> Result<String, String> {
     let value = input.trim();
-    if let Some(uri) = spotify_uri_parts(value) {
-        return Ok(uri);
-    }
-    let path = value
-        .strip_prefix("https://open.spotify.com/")
-        .or_else(|| value.strip_prefix("http://open.spotify.com/"))
-        .ok_or_else(|| "Paste an open.spotify.com link or a spotify: URI".to_string())?;
-    let mut parts = path.split(['/', '?', '#']).filter(|p| !p.is_empty());
-    if parts.clone().next().is_some_and(|p| p.starts_with("intl-")) {
-        let _ = parts.next();
-    }
-    let kind = parts.next().unwrap_or_default();
-    let id = parts.next().unwrap_or_default();
-    spotify_uri_parts(&format!("spotify:{kind}:{id}")).ok_or_else(|| "That Spotify link doesn't name music Encore can play".into())
+    let parts: Vec<&str> = if let Some(rest) = strip_prefix_any_case(value, "spotify:") {
+        rest.split(':').collect()
+    } else {
+        let path = strip_prefix_any_case(value, "https://")
+            .or_else(|| strip_prefix_any_case(value, "http://"))
+            // Only the path names music: never the query or the fragment.
+            .and_then(|rest| rest.split(['?', '#']).next())
+            .and_then(|rest| strip_prefix_any_case(rest, "open.spotify.com/"))
+            .ok_or_else(|| "Paste an open.spotify.com link or a spotify: URI".to_string())?;
+        let mut parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
+        if parts.first().is_some_and(|p| p.starts_with("intl-")) {
+            parts.remove(0);
+        }
+        // Whatever comes after the ID says nothing more.
+        parts.truncate(if parts.first() == Some(&"user") { 4 } else { 2 });
+        parts
+    };
+    canonical(&parts).ok_or_else(|| "That Spotify link doesn't name music Encore can play".into())
 }
 
-fn spotify_uri_parts(value: &str) -> Option<String> {
-    let mut parts = value.strip_prefix("spotify:")?.split(':');
-    let kind = parts.next()?;
-    let id = parts.next()?;
-    if parts.next().is_some()
-        || !matches!(kind, "track" | "album" | "playlist" | "artist" | "show" | "episode")
-        || id.len() < 8
-        || !id.bytes().all(|b| b.is_ascii_alphanumeric())
-    {
-        return None;
-    }
-    Some(format!("spotify:{kind}:{id}"))
+fn strip_prefix_any_case<'a>(value: &'a str, prefix: &str) -> Option<&'a str> {
+    let (start, rest) = value.split_at_checked(prefix.len())?;
+    start.eq_ignore_ascii_case(prefix).then_some(rest)
+}
+
+/// `<kind>, <id>`, or a playlist as it was once named, under its owner.
+fn canonical(parts: &[&str]) -> Option<String> {
+    let (kind, id) = match *parts {
+        ["user", user, "playlist", id] if !user.is_empty() => ("playlist", id),
+        [kind @ ("track" | "album" | "playlist" | "artist" | "show" | "episode"), id] => (kind, id),
+        _ => return None,
+    };
+    let plausible = (8..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric());
+    plausible.then(|| format!("spotify:{kind}:{id}"))
 }
 
 #[cfg(test)]
@@ -216,6 +223,55 @@ mod tests {
         assert_eq!(spotify_uri("https://open.spotify.com/intl-fr/album/4aawyAB9vmqN3uQ7FjRGTy").unwrap(), "spotify:album:4aawyAB9vmqN3uQ7FjRGTy");
         assert!(spotify_uri("https://example.com/track/123456789012").is_err());
         assert!(spotify_uri("spotify:local:abc").is_err());
+    }
+
+    #[test]
+    fn links_are_read_whatever_the_case_of_scheme_and_host() {
+        let track = "spotify:track:2JRo0gjbX4rr5WiWgi1Qvf";
+        for link in [
+            "SPOTIFY:track:2JRo0gjbX4rr5WiWgi1Qvf",
+            "https://OPEN.SPOTIFY.COM/track/2JRo0gjbX4rr5WiWgi1Qvf",
+            "HTTPS://Open.Spotify.com/intl-pt-BR/track/2JRo0gjbX4rr5WiWgi1Qvf/?si=a/b#c",
+            "http://open.spotify.com/track/2JRo0gjbX4rr5WiWgi1Qvf#t=1",
+        ] {
+            assert_eq!(spotify_uri(link).as_deref(), Ok(track), "{link}");
+        }
+    }
+
+    #[test]
+    fn a_playlist_under_its_owner_is_that_playlist() {
+        let playlist = "spotify:playlist:37i9dQZF1DXcBWIGoYBM5M";
+        for link in ["spotify:user:some.one:playlist:37i9dQZF1DXcBWIGoYBM5M", "https://open.spotify.com/user/some.one/playlist/37i9dQZF1DXcBWIGoYBM5M?si=x"] {
+            assert_eq!(spotify_uri(link).as_deref(), Ok(playlist), "{link}");
+        }
+    }
+
+    #[test]
+    fn what_names_no_music_is_refused() {
+        let (id, long) = ("2JRo0gjbX4rr5WiWgi1Qvf", "a".repeat(65));
+        for link in [
+            // The music is in the path, not after it.
+            format!("https://open.spotify.com/?track/{id}"),
+            format!("https://open.spotify.com/#track/{id}"),
+            format!("https://open.spotify.com?/track/{id}"),
+            format!("https://open.spotify.com/track?/{id}"),
+            format!("https://open.spotify.com.example.com/track/{id}"),
+            format!("https://example.com/?u=https://open.spotify.com/track/{id}"),
+            format!("spotify:track:{long}"),
+            format!("https://open.spotify.com/track/{long}"),
+            format!("spotify:track:{id}:{id}"),
+            format!("spotify:user:me:track:{id}"),
+            format!("spotify:user::playlist:{id}"),
+            "spotify:user:someone".into(),
+            "spotify:track:short".into(),
+            "spotify:track:2JRo0gjb-4rr5WiWgi1Qvf".into(),
+            "spotify:".into(),
+            "é".into(),
+            "".into(),
+        ] {
+            assert!(spotify_uri(&link).is_err(), "{link}");
+        }
+        assert!(spotify_uri(&format!("spotify:track:{}", &long[..64])).is_ok());
     }
 
     #[test]
