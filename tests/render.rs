@@ -206,6 +206,17 @@ fn an_account_spotify_refuses_is_told_to_add_it_under_user_management() {
 }
 
 #[test]
+fn rows_gone_from_under_the_focus_leave_it_on_the_bar() {
+    // Home's only card asks to pick the TV: picked, there are no rows.
+    let picked = message("picked", r#"{"type":"auth_state","logged_in":true,"is_active":false,"device_name":"Living room"}"#);
+    for key in ["left", "right", "up", "down", "ok", "menu", "back"] {
+        let (p, log) = render(&format!("rows-gone-{key}"), &format!("not-listed-demo unpaired-demo down {picked} {key}"));
+        assert_eq!(pixel(&p, 760, 50), FOCUS, "{key}: Home's tab");
+        assert!(!log.contains(r#""type":"close""#), "{key}: {log}");
+    }
+}
+
+#[test]
 fn trouble_is_said_with_a_way_out() {
     let (p, log) = render("failed", "failed-demo");
     assert_eq!(pixel(&p, 400, 660), FOCUS, "Try again");
