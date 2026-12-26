@@ -2462,18 +2462,7 @@ dependencies = [
 [[package]]
 name = "matte-api"
 version = "0.0.0-dev"
-source = "git+https://github.com/RichardDorian/Matte?rev=01f55df128c3cf3d5239a06001b7a901dd20a2e0#01f55df128c3cf3d5239a06001b7a901dd20a2e0"
-dependencies = [
- "libc",
- "log",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "matte-api"
-version = "0.2.0"
-source = "git+https://github.com/RichardDorian/Matte?rev=9d26d50b364c8ce5f2b861383145aff1a01c936a#9d26d50b364c8ce5f2b861383145aff1a01c936a"
+source = "git+https://github.com/RichardDorian/Matte?rev=a2e435e9c1ed4179dd6e5839deca902ac0e0148f#a2e435e9c1ed4179dd6e5839deca902ac0e0148f"
 dependencies = [
  "libc",
  "log",
@@ -2483,13 +2472,14 @@ dependencies = [
 
 [[package]]
 name = "matte-app"
-version = "0.2.0"
-source = "git+https://github.com/RichardDorian/Matte?rev=9d26d50b364c8ce5f2b861383145aff1a01c936a#9d26d50b364c8ce5f2b861383145aff1a01c936a"
+version = "0.0.0-dev"
+source = "git+https://github.com/RichardDorian/Matte?rev=a2e435e9c1ed4179dd6e5839deca902ac0e0148f#a2e435e9c1ed4179dd6e5839deca902ac0e0148f"
 dependencies = [
  "fontique",
  "libc",
  "log",
  "matte-gl",
+ "matte-i18n",
  "matte-ipc",
  "matte-storage",
  "memmap2",
@@ -2502,16 +2492,18 @@ dependencies = [
 
 [[package]]
 name = "matte-app-build"
-version = "0.2.0"
-source = "git+https://github.com/RichardDorian/Matte?rev=9d26d50b364c8ce5f2b861383145aff1a01c936a#9d26d50b364c8ce5f2b861383145aff1a01c936a"
+version = "0.0.0-dev"
+source = "git+https://github.com/RichardDorian/Matte?rev=a2e435e9c1ed4179dd6e5839deca902ac0e0148f#a2e435e9c1ed4179dd6e5839deca902ac0e0148f"
 dependencies = [
+ "matte-i18n",
+ "rspolib",
  "slint-build",
 ]
 
 [[package]]
 name = "matte-gl"
-version = "0.2.0"
-source = "git+https://github.com/RichardDorian/Matte?rev=9d26d50b364c8ce5f2b861383145aff1a01c936a#9d26d50b364c8ce5f2b861383145aff1a01c936a"
+version = "0.0.0-dev"
+source = "git+https://github.com/RichardDorian/Matte?rev=a2e435e9c1ed4179dd6e5839deca902ac0e0148f#a2e435e9c1ed4179dd6e5839deca902ac0e0148f"
 dependencies = [
  "glow",
  "libc",
@@ -2520,8 +2512,8 @@ dependencies = [
 
 [[package]]
 name = "matte-http"
-version = "0.2.0"
-source = "git+https://github.com/RichardDorian/Matte?rev=9d26d50b364c8ce5f2b861383145aff1a01c936a#9d26d50b364c8ce5f2b861383145aff1a01c936a"
+version = "0.0.0-dev"
+source = "git+https://github.com/RichardDorian/Matte?rev=a2e435e9c1ed4179dd6e5839deca902ac0e0148f#a2e435e9c1ed4179dd6e5839deca902ac0e0148f"
 dependencies = [
  "aes",
  "cbc",
@@ -2532,12 +2524,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "matte-i18n"
+version = "0.0.0-dev"
+source = "git+https://github.com/RichardDorian/Matte?rev=a2e435e9c1ed4179dd6e5839deca902ac0e0148f#a2e435e9c1ed4179dd6e5839deca902ac0e0148f"
+dependencies = [
+ "rspolib",
+ "unicode-normalization",
+]
+
+[[package]]
 name = "matte-ipc"
-version = "0.2.0"
-source = "git+https://github.com/RichardDorian/Matte?rev=9d26d50b364c8ce5f2b861383145aff1a01c936a#9d26d50b364c8ce5f2b861383145aff1a01c936a"
+version = "0.0.0-dev"
+source = "git+https://github.com/RichardDorian/Matte?rev=a2e435e9c1ed4179dd6e5839deca902ac0e0148f#a2e435e9c1ed4179dd6e5839deca902ac0e0148f"
 dependencies = [
  "libc",
  "log",
+ "matte-i18n",
  "matte-watch",
  "serde",
  "serde_json",
@@ -2546,31 +2548,19 @@ dependencies = [
 [[package]]
 name = "matte-sdk"
 version = "0.0.0-dev"
-source = "git+https://github.com/RichardDorian/Matte?rev=01f55df128c3cf3d5239a06001b7a901dd20a2e0#01f55df128c3cf3d5239a06001b7a901dd20a2e0"
+source = "git+https://github.com/RichardDorian/Matte?rev=a2e435e9c1ed4179dd6e5839deca902ac0e0148f#a2e435e9c1ed4179dd6e5839deca902ac0e0148f"
 dependencies = [
  "libc",
  "log",
- "matte-api 0.0.0-dev",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "matte-sdk"
-version = "0.2.0"
-source = "git+https://github.com/RichardDorian/Matte?rev=9d26d50b364c8ce5f2b861383145aff1a01c936a#9d26d50b364c8ce5f2b861383145aff1a01c936a"
-dependencies = [
- "libc",
- "log",
- "matte-api 0.2.0",
+ "matte-api",
  "serde",
  "serde_json",
 ]
 
 [[package]]
 name = "matte-storage"
-version = "0.2.0"
-source = "git+https://github.com/RichardDorian/Matte?rev=9d26d50b364c8ce5f2b861383145aff1a01c936a#9d26d50b364c8ce5f2b861383145aff1a01c936a"
+version = "0.0.0-dev"
+source = "git+https://github.com/RichardDorian/Matte?rev=a2e435e9c1ed4179dd6e5839deca902ac0e0148f#a2e435e9c1ed4179dd6e5839deca902ac0e0148f"
 dependencies = [
  "libc",
  "log",
@@ -2580,8 +2570,8 @@ dependencies = [
 
 [[package]]
 name = "matte-watch"
-version = "0.2.0"
-source = "git+https://github.com/RichardDorian/Matte?rev=9d26d50b364c8ce5f2b861383145aff1a01c936a#9d26d50b364c8ce5f2b861383145aff1a01c936a"
+version = "0.0.0-dev"
+source = "git+https://github.com/RichardDorian/Matte?rev=a2e435e9c1ed4179dd6e5839deca902ac0e0148f#a2e435e9c1ed4179dd6e5839deca902ac0e0148f"
 dependencies = [
  "libc",
  "log",
@@ -4572,7 +4562,7 @@ dependencies = [
 
 [[package]]
 name = "tvos-encore"
-version = "0.7.11"
+version = "0.8.0"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
@@ -4584,8 +4574,7 @@ dependencies = [
  "matte-app",
  "matte-app-build",
  "matte-http",
- "matte-sdk 0.0.0-dev",
- "matte-sdk 0.2.0",
+ "matte-sdk",
  "matte-storage",
  "png 0.18.1",
  "pulse-bridge",
@@ -4663,6 +4652,15 @@ name = "unicode-linebreak"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3b09c83c3c29d37506a3e260c08c03743a6bb66a9cd432c6934ab501a190571f"
+
+[[package]]
+name = "unicode-normalization"
+version = "0.1.26"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "75cd3fb03d5288b3ba9a1ee103ac7e9cbb59f0b03d64f8ddfcc04dd42758a85d"
+dependencies = [
+ "tinyvec",
+]
 
 [[package]]
 name = "unicode-script"

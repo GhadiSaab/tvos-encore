@@ -19,5 +19,5 @@ arch=$(tools/payload.sh "$libs" | sed -n 's|^dist/payload-\(.*\)\.tar\.zst .*|\1
 rm -rf "$out"
 cargo run -q --manifest-path "$matte/src/Cargo.toml" -p matte-appctl -- \
     pack "dist/manifest-$arch.json" "dist/payload-$arch" "$out" --tag "$version" --key "$key" \
-    --reference "$reference" --banner encore-tile.png
+    --reference "$reference" --icon encore-icon.png --banner encore-tile.png
 echo "$out: $reference:$version"

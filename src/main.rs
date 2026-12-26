@@ -18,9 +18,6 @@
 //! changed), `images.rs` (covers), `work.rs` (threads for the network),
 //! `demo.rs` (made-up states for headless screenshots and tests).
 
-// `sandboxed/` compiles two files once for each of Matte's two SDKs.
-#![allow(clippy::duplicate_mod)]
-
 mod account;
 mod demo;
 mod draw;
@@ -34,7 +31,7 @@ mod sandboxed;
 mod work;
 
 use account::Account;
-use host::{Event, Host};
+use host::{Event, Host, Intent};
 use images::Images;
 use matte_app::TextRequest;
 use music::Music;
@@ -227,7 +224,8 @@ impl Encore {
                 self.action(action);
                 self.focus_moved();
             }
-            Event::Open(Some(uri)) => self.open_link(&uri),
+            Event::Open(Intent::Launch) => {}
+            Event::Open(Intent::Uri(uri)) => self.open_link(&uri),
             Event::ReduceMotion(r) => self.ui.set_reduce_motion(r),
             Event::Visible(v) => {
                 trace::info(if v { "on screen" } else { "covered by the system" });
@@ -240,7 +238,6 @@ impl Encore {
             Event::AudioEnded(why) => self.audio_ended(why),
             Event::Text { id, text } => self.text_entered(id, text),
             Event::Stop => self.shutdown(),
-            _ => {}
         }
     }
 
