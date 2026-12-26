@@ -383,6 +383,28 @@ fn swap_back(p: &Paths) -> bool {
     std::fs::rename(&p.previous, &p.current).is_ok()
 }
 
+/// The build in place keeps failing to start. `runs`: whether it can still
+/// say its version (a file cut short or damaged can't). One that doesn't
+/// run, or never worked, makes way for the previous one; without one, the
+/// next start downloads Soloist whole, even if Spotify's hasn't changed.
+fn mend(p: &Paths, runs: bool) {
+    let worked = p.current.join(".worked").exists();
+    if (!runs || !worked) && swap_back(p) {
+        log::warn!("encore: Soloist doesn't start; back to the previous one");
+        if !runs {
+            // It was damaged here: the same build may be downloaded again.
+            let _ = std::fs::remove_file(&p.etag);
+        }
+        return;
+    }
+    if !runs {
+        log::warn!("encore: Soloist is damaged; downloading it again");
+        let _ = std::fs::remove_dir_all(&p.current);
+    }
+    let _ = std::fs::remove_file(&p.checked);
+    let _ = std::fs::remove_file(&p.etag);
+}
+
 fn check_due(p: &Paths) -> bool {
     let last = std::fs::read_to_string(&p.checked).ok().and_then(|s| s.trim().parse::<u64>().ok()).unwrap_or(0);
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
@@ -545,6 +567,10 @@ impl Run {
                 log::error!("encore: starting Soloist: {why}");
                 log_soloists_end(&self.config.data);
                 self.failures += 1;
+                if self.failures == 2 && self.config.soloist.is_none() {
+                    let runs = version_of(&exe, self.config.from_memory, &self.config.lib_dir).is_some();
+                    mend(&self.paths, runs);
+                }
                 if self.failures >= 3 {
                     self.held = true;
                     self.tell(Status::Failed("Spotify's player doesn't start.".into()));
@@ -800,6 +826,120 @@ mod tests {
         assert_eq!(v, "2.0.0.30");
         assert_eq!(built, days_from_civil(2026, 12, 15));
         assert!(version_of(&exe, false, Path::new("/elsewhere")).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Enough of a Soloist to be started: its version, its key, its port.
+    const SOLOIST: &str = r#"#!/bin/sh
+case "$1" in
+--version) echo 'soloist 2.0.0.8 build 1 (20261207) (gfake) (linux/x86_64)' ;;
+setup-api-key) read -r key ;;
+*)
+    while [ "$1" != --data-dir ]; do shift; done
+    echo 4242 > "$2/ws.port"
+    kill -STOP $$
+    ;;
+esac
+"#;
+
+    fn put_build(dir: &Path, program: &[u8]) {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join("soloist"), program).unwrap();
+        std::fs::set_permissions(dir.join("soloist"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(dir.join(".worked"), b"").unwrap();
+    }
+
+    /// A manager with a key, whose Soloist was cut short on the disk after
+    /// it worked, just checked as the newest.
+    fn damaged(name: &str, url: String) -> (PathBuf, Run) {
+        let dir = std::env::temp_dir().join(format!("encore-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let config = Config {
+            data: dir.clone(),
+            builds: dir.join("soloist"),
+            lib_dir: dir.join("lib"),
+            pulse_socket: dir.join("pulse.sock"),
+            device_name: "Test TV".into(),
+            soloist: None,
+            from_memory: false,
+            url,
+        };
+        let run = Run::new(config, mpsc::channel().1, Box::new(|_| {}));
+        save_key(&run.paths, "abcdefgh1234").unwrap();
+        put_build(&run.paths.current, b"\x7fELF cut short");
+        std::fs::write(&run.paths.etag, "\"same\"").unwrap();
+        mark_checked(&run.paths);
+        (dir, run)
+    }
+
+    /// Start it as the manager does, up to when it would give up.
+    fn starts(run: &mut Run) -> bool {
+        while run.child.is_none() && !run.held {
+            run.start();
+        }
+        let Some(mut child) = run.child.take() else { return false };
+        child.kill().unwrap();
+        child.wait().unwrap();
+        true
+    }
+
+    #[test]
+    fn a_damaged_soloist_is_downloaded_again() {
+        // Spotify's side: the same build, whole, unless asked with its ETag.
+        let mut tar = tar::Builder::new(flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast()));
+        let mut h = tar::Header::new_gnu();
+        h.set_size(SOLOIST.len() as u64);
+        h.set_mode(0o755);
+        tar.append_data(&mut h, "soloist", SOLOIST.as_bytes()).unwrap();
+        let archive = tar.into_inner().unwrap().finish().unwrap();
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/soloist.tar.gz", server.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for mut conn in server.incoming().flatten() {
+                let (mut asked, mut buf) = (Vec::new(), [0; 1024]);
+                while !asked.ends_with(b"\r\n\r\n") {
+                    let n = conn.read(&mut buf).unwrap();
+                    asked.extend_from_slice(&buf[..n]);
+                    if n == 0 {
+                        break;
+                    }
+                }
+                if String::from_utf8_lossy(&asked).to_ascii_lowercase().contains("if-none-match") {
+                    let _ = conn.write_all(b"HTTP/1.1 304 Not Modified\r\nConnection: close\r\n\r\n");
+                } else {
+                    let head = format!("HTTP/1.1 200 OK\r\nETag: \"same\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", archive.len());
+                    let _ = conn.write_all(head.as_bytes()).and_then(|()| conn.write_all(&archive));
+                }
+            }
+        });
+        let (dir, mut run) = damaged("damaged", url);
+        assert!(starts(&mut run), "{:?}", run.last);
+        assert_eq!(std::fs::read_to_string(run.paths.current.join("soloist")).unwrap(), SOLOIST);
+        assert!(!run.paths.previous.exists(), "the damaged one isn't kept to go back to");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_damaged_soloist_makes_way_for_the_previous_one() {
+        // Nothing listens there: offline.
+        let (dir, mut run) = damaged("previous", "http://127.0.0.1:9/".into());
+        put_build(&run.paths.previous, SOLOIST.as_bytes());
+        assert!(starts(&mut run), "{:?}", run.last);
+        assert_eq!(std::fs::read_to_string(run.paths.current.join("soloist")).unwrap(), SOLOIST);
+        assert!(!run.paths.etag.exists(), "the damaged build can be downloaded again");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_soloist_that_runs_is_never_deleted_for_not_starting() {
+        // No network, say: it worked, so it stays, whatever else is there.
+        let (dir, run) = damaged("runs", String::new());
+        put_build(&run.paths.current, SOLOIST.as_bytes());
+        put_build(&run.paths.previous, b"older");
+        mend(&run.paths, true);
+        assert_eq!(std::fs::read_to_string(run.paths.current.join("soloist")).unwrap(), SOLOIST);
+        assert!(run.paths.previous.exists());
+        assert!(check_due(&run.paths) && !run.paths.etag.exists(), "and it's downloaded whole next time");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
