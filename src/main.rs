@@ -21,6 +21,7 @@
 mod account;
 mod demo;
 mod draw;
+mod fonts;
 mod home;
 mod host;
 mod images;
@@ -114,6 +115,7 @@ fn main() {
         Ok(a) => {
             let how = if a.sandboxed() { "sandboxed" } else { "installed" };
             log::info!("encore: version {} ({}, {how})", env!("CARGO_PKG_VERSION"), std::env::consts::ARCH);
+            fonts::load();
             a
         }
         Err(e) => {

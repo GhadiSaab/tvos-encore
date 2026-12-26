@@ -22,7 +22,13 @@ fn render(name: &str, script: &str) -> (PathBuf, String) {
     let out = dir().join(format!("{name}.png"));
     let data = dir().join(format!("data-{name}"));
     let _ = std::fs::remove_dir_all(&data);
+    // The TV has no fonts but Encore's: nor does this one.
+    let no_fonts = dir().join("no-fonts.conf");
+    if !no_fonts.exists() {
+        std::fs::write(&no_fonts, "<fontconfig></fontconfig>").unwrap();
+    }
     let run = Command::new(env!("CARGO_BIN_EXE_tvos-encore"))
+        .env("FONTCONFIG_FILE", &no_fonts)
         .args(["--headless", "--data", &data.to_string_lossy()])
         .args(["--script", &format!("{script} shot:{}", out.display())])
         .output()
@@ -279,6 +285,19 @@ fn the_phone_s_page_asks_only_for_what_is_left_and_closes_after() {
     // Another key from Settings, signed out: only the key, then closed.
     let (_, log) = render("page-new-key", "waiting-demo right right right down down down ok ok type:abcdefgh1234");
     assert_eq!(pages(&log).split_off(pages(&log).len() - 2), [key, "is closed"], "{log}");
+}
+
+#[test]
+fn a_song_named_in_arabic_has_a_title() {
+    let song = message(
+        "arabic",
+        r#"{"type":"track_changed","item":{"uri":"spotify:track:a","entity_type":"track","decorations":{"identity":{"name":"كلامنتينا"},"creators":[{"decorations":{"identity":{"name":"Mira"}}}],"parent":{"entity":{"uri":"spotify:album:c","entity_type":"album","decorations":{"identity":{"name":"City Lights"}}}},"playback":{"duration_ms":215000}}}}"#,
+    );
+    let (p, log) = render("arabic", &format!("playing-demo {song}"));
+    assert!(!log.contains("font didn't load"), "{log}");
+    let buf = load(&p);
+    let title = (380..470).any(|y| (880..1770).any(|x| buf[(y * 1920 + x) * 3..][..3] == TEXT));
+    assert!(title, "no title");
 }
 
 #[test]

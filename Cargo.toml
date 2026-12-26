@@ -26,7 +26,7 @@ matte-sdk = { git = "https://github.com/RichardDorian/Matte", rev = "a2e435e9c1e
 # keeps them in when it isn't.
 matte-storage = { git = "https://github.com/RichardDorian/Matte", rev = "a2e435e9c1ed4179dd6e5839deca902ac0e0148f" }
 # The UI's generated code uses slint directly: the same version as the SDK.
-slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2"] }
+slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2", "unstable-fontique-012"] }
 # Not used directly: loads fontconfig at run time in Slint's font stack
 # instead of linking it (Matte ships no fontconfig).
 fontique = { version = "0.12", default-features = false, features = ["fontconfig-dlopen"] }
