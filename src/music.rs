@@ -62,8 +62,8 @@ pub struct Music {
     /// What played on this TV, for when Spotify has no history to give.
     pub recent: Library,
     pub catalog: Catalog,
-    /// The catalog came from Spotify since Encore started (not only from
-    /// the cache).
+    /// The whole catalog came from Spotify since Encore started (not only
+    /// from the cache).
     pub fresh: bool,
     pub loading: bool,
     /// Why the catalog didn't load.
@@ -150,17 +150,19 @@ impl Encore {
             return;
         }
         self.music.loading = true;
+        let before = self.music.catalog.clone();
         self.web(
-            |api| api.catalog(),
+            move |api| api.catalog(before),
             |e, r| {
                 e.music.loading = false;
                 match r {
-                    Ok(c) => {
+                    Ok((c, whole)) => {
                         if let Err(err) = e.app.cache_storage().set_json(CATALOG_KEY, &c) {
                             log::warn!("encore: your music couldn't be kept: {err}");
                         }
                         e.music.catalog = c;
-                        e.music.fresh = true;
+                        // A part missing is asked for again at the next tab.
+                        e.music.fresh = whole;
                         e.music.touch();
                         e.publish_home();
                         e.music.error = None;
