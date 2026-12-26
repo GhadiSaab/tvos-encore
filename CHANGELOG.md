@@ -2,9 +2,26 @@
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-26
+
 - Migrated to Matte's intents (`schemaVersion` 2) and required app pictures
-  (square icon in Settings and notifications, 16:9 banner on Home). Requires a
-  Matte box updated to the intents release.
+  (square icon in Settings and notifications, 16:9 banner on Home). **Requires a
+  Matte box updated to the intents release: update Matte first.**
+- Encore no longer closes on Left or Right when a tab's rows go away under the
+  focus.
+- The sound no longer goes silent for good after some seeks and skips.
+- A damaged Soloist (after a power cut, say) is replaced, instead of failing at
+  every start.
+- "Forget this TV's account" forgets where its podcasts stopped too.
+- Spotify links open whatever their case, playlists under their owner too, and
+  links that name no music are refused.
+- The phone's page asks only for what is still missing, and closes once it isn't
+  needed.
+- A blank or unreadable key is asked for again, instead of offering only "Try
+  again".
+- A page opened from a link always has a name, signed out too.
+- Fewer requests to Spotify for a playlist whose songs it won't list.
+- A key setup that takes too long leaves no process behind.
 
 ## [0.7.11] - 2026-12-23
 
