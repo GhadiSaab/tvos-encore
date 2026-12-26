@@ -122,6 +122,61 @@ fn rest_at(sent: usize, total: Option<u64>, step: usize) -> impl Iterator<Item =
     (sent..total).step_by(step)
 }
 
+/// Ask, and once more a moment later if Spotify's server failed (5xx): it
+/// does now and then, for one request among many.
+fn again<T>(ask: impl Fn() -> Result<T>) -> Result<T> {
+    match ask() {
+        Err(Error::Http(http::Error::Status(500..=599))) => {
+            std::thread::sleep(AGAIN_AFTER);
+            ask()
+        }
+        r => r,
+    }
+}
+
+const AGAIN_AFTER: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// What came of each part of a catalog.
+struct Parts {
+    recent: Result<Vec<Item>>,
+    top_tracks: Result<Vec<Item>>,
+    top_artists: Result<Vec<Item>>,
+    playlists: Result<Vec<Item>>,
+    albums: Result<Vec<Item>>,
+    artists: Result<Vec<Item>>,
+    shows: Result<Vec<Item>>,
+}
+
+impl Parts {
+    /// The catalog, with what was there `before` for the parts that failed,
+    /// and whether none did.
+    fn over(self, before: Catalog) -> Result<(Catalog, bool)> {
+        let mut errors = Vec::new();
+        let mut take = |name: &str, r: Result<Vec<Item>>, before: Vec<Item>| {
+            r.unwrap_or_else(|err| {
+                log::warn!("encore: Spotify {name}: {err}");
+                errors.push(err);
+                before
+            })
+        };
+        let c = Catalog {
+            recent: take("recently played", self.recent, before.recent),
+            top_tracks: take("top tracks", self.top_tracks, before.top_tracks),
+            top_artists: take("top artists", self.top_artists, before.top_artists),
+            playlists: take("playlists", self.playlists, before.playlists),
+            albums: take("albums", self.albums, before.albums),
+            artists: take("followed artists", self.artists, before.artists),
+            shows: take("shows", self.shows, before.shows),
+            loaded: true,
+        };
+        // Nothing at all came: say so (signed out, offline).
+        if errors.len() == 7 {
+            return Err(errors.swap_remove(0));
+        }
+        Ok((c, errors.is_empty()))
+    }
+}
+
 fn joined<T>(r: std::thread::Result<Result<T>>) -> Result<T> {
     r.unwrap_or_else(|_| Err(Error::Decode("a request panicked".into())))
 }
@@ -147,39 +202,28 @@ impl Api {
         Ok(shelves.into_iter().filter(|(_, items)| !items.is_empty()).map(|(title, items)| Shelf { title: title.into(), items }).collect())
     }
 
-    /// The viewer's music, each part at once; a part that fails is empty.
-    pub fn catalog(&self) -> Result<Catalog> {
-        let mut c = Catalog { loaded: true, ..Default::default() };
-        let mut errors = Vec::new();
-        std::thread::scope(|s| {
-            let recent = s.spawn(|| self.recent());
-            let top_tracks = s.spawn(|| self.page::<RawTrack>(&format!("{BASE}/me/top/tracks?limit=30&time_range=short_term")));
-            let top_artists = s.spawn(|| self.page::<RawArtist>(&format!("{BASE}/me/top/artists?limit=30&time_range=medium_term")));
-            let playlists = s.spawn(|| self.page::<Option<RawPlaylist>>(&format!("{BASE}/me/playlists?limit=50")));
-            let albums = s.spawn(|| self.page::<SavedAlbum>(&format!("{BASE}/me/albums?limit=50")));
-            let artists = s.spawn(|| self.get::<FollowedArtists>(&format!("{BASE}/me/following?type=artist&limit=50")));
-            let shows = s.spawn(|| self.page::<SavedShow>(&format!("{BASE}/me/shows?limit=50")));
-            let mut take = |name: &str, r: Result<Vec<Item>>| match r {
-                Ok(items) => items,
-                Err(err) => {
-                    log::warn!("encore: Spotify {name}: {err}");
-                    errors.push(err);
-                    Vec::new()
-                }
-            };
-            c.recent = take("recently played", joined(recent.join()));
-            c.top_tracks = take("top tracks", joined(top_tracks.join()).map(|p| p.into_iter().map(RawTrack::into_item).collect()));
-            c.top_artists = take("top artists", joined(top_artists.join()).map(|p| p.into_iter().map(RawArtist::into_item).collect()));
-            c.playlists = take("playlists", joined(playlists.join()).map(|p| p.into_iter().flatten().map(RawPlaylist::into_item).collect()));
-            c.albums = take("albums", joined(albums.join()).map(|p| p.into_iter().map(|a| a.album.into_item()).collect()));
-            c.artists = take("followed artists", joined(artists.join()).map(|f| f.artists.items.into_iter().map(RawArtist::into_item).collect()));
-            c.shows = take("shows", joined(shows.join()).map(|p| p.into_iter().map(|s| s.show.into_item()).collect()));
+    /// The viewer's music, each part at once; a part that fails stays as
+    /// it was `before`. And whether every part came.
+    pub fn catalog(&self, before: Catalog) -> Result<(Catalog, bool)> {
+        let parts = std::thread::scope(|s| {
+            let recent = s.spawn(|| again(|| self.recent()));
+            let top_tracks = s.spawn(|| again(|| self.page::<RawTrack>(&format!("{BASE}/me/top/tracks?limit=30&time_range=short_term"))));
+            let top_artists = s.spawn(|| again(|| self.page::<RawArtist>(&format!("{BASE}/me/top/artists?limit=30&time_range=medium_term"))));
+            let playlists = s.spawn(|| again(|| self.page::<Option<RawPlaylist>>(&format!("{BASE}/me/playlists?limit=50"))));
+            let albums = s.spawn(|| again(|| self.page::<SavedAlbum>(&format!("{BASE}/me/albums?limit=50"))));
+            let artists = s.spawn(|| again(|| self.get::<FollowedArtists>(&format!("{BASE}/me/following?type=artist&limit=50"))));
+            let shows = s.spawn(|| again(|| self.page::<SavedShow>(&format!("{BASE}/me/shows?limit=50"))));
+            Parts {
+                recent: joined(recent.join()),
+                top_tracks: joined(top_tracks.join()).map(|p| p.into_iter().map(RawTrack::into_item).collect()),
+                top_artists: joined(top_artists.join()).map(|p| p.into_iter().map(RawArtist::into_item).collect()),
+                playlists: joined(playlists.join()).map(|p| p.into_iter().flatten().map(RawPlaylist::into_item).collect()),
+                albums: joined(albums.join()).map(|p| p.into_iter().map(|a| a.album.into_item()).collect()),
+                artists: joined(artists.join()).map(|f| f.artists.items.into_iter().map(RawArtist::into_item).collect()),
+                shows: joined(shows.join()).map(|p| p.into_iter().map(|s| s.show.into_item()).collect()),
+            }
         });
-        // Nothing at all came: say so (signed out, offline).
-        if errors.len() == 7 {
-            return Err(errors.swap_remove(0));
-        }
-        Ok(c)
+        parts.over(before)
     }
 
     fn recent(&self) -> Result<Vec<Item>> {
@@ -1038,6 +1082,42 @@ mod tests {
         assert_eq!(thousands(45_300), "45K");
         assert_eq!(strip_tags("Best of <a href=\"x\">jazz</a> &amp; soul"), "Best of jazz & soul");
         assert_eq!(clock(215_000), "3:35");
+    }
+
+    #[test]
+    fn a_part_that_fails_stays_as_it_was() {
+        let named = |title: &str| vec![Item { title: title.into(), ..Default::default() }];
+        let down = || Err(Error::Http(http::Error::Status(503)));
+        let parts = || Parts { recent: down(), top_tracks: down(), top_artists: down(), playlists: down(), albums: down(), artists: down(), shows: down() };
+        let before = Catalog { recent: named("before"), albums: named("before"), loaded: true, ..Default::default() };
+        let (c, whole) = Parts { albums: Ok(named("now")), playlists: Ok(vec![]), ..parts() }.over(before.clone()).unwrap();
+        assert_eq!((c.recent, c.albums, whole), (named("before"), named("now"), false));
+        assert_eq!(parts().over(before.clone()), Err(Error::Http(http::Error::Status(503))), "nothing came");
+        let all = || Ok(named("now"));
+        let (c, whole) = Parts { recent: all(), top_tracks: all(), top_artists: all(), playlists: all(), albums: all(), artists: all(), shows: Ok(vec![]) }
+            .over(before)
+            .unwrap();
+        assert!(whole && c.loaded && c.shows.is_empty() && c.recent == named("now"));
+    }
+
+    #[test]
+    fn a_failing_server_is_asked_once_more() {
+        let asked = std::cell::Cell::new(0);
+        let answers = |first: http::Error| {
+            asked.set(0);
+            again(|| {
+                asked.set(asked.get() + 1);
+                if asked.get() == 1 {
+                    Err(Error::Http(first.clone()))
+                } else {
+                    Ok(())
+                }
+            })
+        };
+        assert_eq!(answers(http::Error::Status(503)), Ok(()));
+        // What asking again won't change, or would only make slower.
+        assert!(answers(http::Error::Status(400)).is_err() && asked.get() == 1);
+        assert!(answers(http::Error::Network("timed out".into())).is_err() && asked.get() == 1);
     }
 
     #[test]
