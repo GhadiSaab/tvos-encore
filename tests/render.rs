@@ -89,6 +89,24 @@ fn a_phone_picking_the_tv_opens_now_playing() {
 }
 
 #[test]
+fn a_very_long_title_leaves_room_for_the_rest() {
+    let title = "A very long title that goes on and on ".repeat(4);
+    let song = format!(
+        r#"{{"uri":"spotify:track:long","entity_type":"track","decorations":{{"identity":{{"name":"{title}"}},"creators":[{{"decorations":{{"identity":{{"name":"Mira"}}}}}}],"parent":{{"entity":{{"uri":"spotify:album:c","entity_type":"album","decorations":{{"identity":{{"name":"City Lights"}}}}}}}},"playback":{{"duration_ms":215000}}}}}}"#
+    );
+    // Now Playing: nothing written right above the bar.
+    let plays = message("long-title", &format!(r#"{{"type":"track_changed","item":{song}}}"#));
+    let (p, _) = render("long-title", &format!("playing-demo {plays}"));
+    let buf = load(&p);
+    let written = (610..638).any(|y| (880..1100).any(|x| buf[(y * 1920 + x) * 3 + 1] > 0x80));
+    assert!(!written, "the album's name runs into the bar");
+    // Its page: the buttons stay above the list.
+    let queue = message("long-title-next", &format!(r#"{{"type":"queue_changed","previous":[],"upcoming":[{{"uid":"0","source":"context","item":{song}}}]}}"#));
+    let (p, _) = render("long-title-page", &format!("playing-demo menu {queue} ok"));
+    assert_eq!(pixel(&p, 700, 470), FOCUS, "Play, where it always is");
+}
+
+#[test]
 fn the_player_s_controls_ask_soloist() {
     let (_, log) = render("controls", "playing-demo left left ok right ok right ok right ok right ok");
     assert_eq!(asked(&log), ["SetShuffle(false)", "SkipPrev", "Pause", "SkipNext", "SetRepeat(Context)"], "{log}");
