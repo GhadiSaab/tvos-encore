@@ -674,9 +674,7 @@ impl Run {
         if let Some(mut stdin) = setup.stdin.take() {
             let _ = stdin.write_all(format!("{key}\n").as_bytes());
         }
-        let ok = wait_timeout(&mut setup, Duration::from_secs(10)).is_some_and(|s| s.success());
-        if !ok {
-            let _ = setup.kill();
+        if !wait_or_kill(&mut setup, Duration::from_secs(10)).is_some_and(|s| s.success()) {
             return Err("Soloist didn't take the key".into());
         }
 
@@ -725,20 +723,21 @@ impl Run {
     fn kill(&mut self) {
         let Some(mut child) = self.child.take() else { return };
         unsafe { libc::kill(child.id() as i32, libc::SIGTERM) };
-        if wait_timeout(&mut child, Duration::from_secs(3)).is_none() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
+        wait_or_kill(&mut child, Duration::from_secs(3));
     }
 }
 
-fn wait_timeout(child: &mut Child, t: Duration) -> Option<std::process::ExitStatus> {
+/// How `child` ended, within `t`; after that it's killed, and waited for,
+/// so that it doesn't stay a zombie.
+fn wait_or_kill(child: &mut Child, t: Duration) -> Option<std::process::ExitStatus> {
     let until = Instant::now() + t;
     loop {
         if let Ok(Some(s)) = child.try_wait() {
             return Some(s);
         }
         if Instant::now() > until {
+            let _ = child.kill();
+            let _ = child.wait();
             return None;
         }
         std::thread::sleep(Duration::from_millis(25));
@@ -1000,6 +999,17 @@ esac
         assert_eq!(std::fs::metadata(dir.join("x/soloist")).unwrap().permissions().mode() & 0o777, 0o755);
         assert!(!dir.join("evil").exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_process_that_takes_too_long_leaves_no_zombie() {
+        let sh = |script: &str| Command::new("/bin/sh").args(["-c", script]).spawn().unwrap();
+        let mut stuck = sh("kill -STOP $$");
+        let process = PathBuf::from(format!("/proc/{}", stuck.id()));
+        assert!(process.exists());
+        assert!(wait_or_kill(&mut stuck, Duration::from_millis(50)).is_none());
+        assert!(!process.exists(), "killed and waited for");
+        assert_eq!(wait_or_kill(&mut sh("exit 3"), Duration::from_secs(10)).and_then(|s| s.code()), Some(3));
     }
 
     #[test]
