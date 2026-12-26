@@ -177,8 +177,10 @@ pub fn plausible_key(key: &str) -> bool {
     (8..=512).contains(&k.len()) && k.bytes().all(|b| b.is_ascii_graphic())
 }
 
+/// Whether there is a key Soloist can be given: a blank or unreadable file
+/// is none, and the viewer is asked for one.
 pub fn has_key(p: &Paths) -> bool {
-    std::fs::metadata(&p.key).is_ok_and(|m| m.len() > 0)
+    read_key(p).is_some()
 }
 
 /// Save the key, 0600, replacing the old one at once.
@@ -814,6 +816,22 @@ mod tests {
         assert_eq!(read_key(&p).as_deref(), Some("abcdefgh1234"));
         assert_eq!(std::fs::metadata(&p.key).unwrap().permissions().mode() & 0o777, 0o600);
         assert!(plausible_key("abcdefgh1234") && !plausible_key("has space in it") && !plausible_key("short"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_blank_or_unreadable_key_is_none() {
+        let dir = std::env::temp_dir().join(format!("encore-blank-key-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = Paths::new(&dir, &dir.join("soloist"));
+        for blank in [&b""[..], b" \n\t ", b"\0\xff\xfe not text"] {
+            std::fs::write(&p.key, blank).unwrap();
+            assert!(!has_key(&p), "{blank:?}");
+        }
+        std::fs::remove_file(&p.key).unwrap();
+        std::fs::create_dir(&p.key).unwrap();
+        assert!(!has_key(&p), "not even a file");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
