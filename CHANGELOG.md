@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Migrated to Matte's intents (`schemaVersion` 2) and required app pictures
+  (square icon in Settings and notifications, 16:9 banner on Home). Requires a
+  Matte box updated to the intents release.
+
 ## [0.7.11] - 2026-12-23
 
 - Fast forward, rewind and quick skips no longer stop the music with "The

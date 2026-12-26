@@ -1,7 +1,7 @@
 [package]
 name = "tvos-encore"
 description = "Encore for Matte: the TV as a Spotify Connect speaker, with Spotify's Soloist player"
-version = "0.7.11"
+version = "0.8.0"
 edition = "2021"
 rust-version = "1.96"
 license = "GPL-3.0-or-later"
@@ -15,18 +15,16 @@ publish = false
 members = [".", "pulse-bridge"]
 
 [dependencies]
-# Matte's SDKs, all from one commit (bump them together) but the last. Installed the
-# old way, Encore runs on matte-app; sandboxed (OCI), on matte-sdk and the
-# Slint platform in src/sandboxed/platform.rs.
-matte-app = { git = "https://github.com/RichardDorian/Matte", rev = "9d26d50b364c8ce5f2b861383145aff1a01c936a" }
-matte-http = { git = "https://github.com/RichardDorian/Matte", rev = "9d26d50b364c8ce5f2b861383145aff1a01c936a" }
-matte-sdk = { git = "https://github.com/RichardDorian/Matte", rev = "9d26d50b364c8ce5f2b861383145aff1a01c936a" }
-# The same SDK after Matte renamed its APIs (org.matte.* to dev.mattetv.*):
-# Encore speaks to both (src/sandboxed/mod.rs).
-matte-sdk-mattetv = { package = "matte-sdk", git = "https://github.com/RichardDorian/Matte", rev = "01f55df128c3cf3d5239a06001b7a901dd20a2e0" }
+# Matte's SDKs, all from one commit (bump them together). Installed the
+# old way (and for headless tests/screenshots), Encore runs on matte-app;
+# sandboxed (OCI), on matte-sdk and the Slint platform in
+# src/sandboxed/platform.rs.
+matte-app = { git = "https://github.com/RichardDorian/Matte", rev = "a2e435e9c1ed4179dd6e5839deca902ac0e0148f" }
+matte-http = { git = "https://github.com/RichardDorian/Matte", rev = "a2e435e9c1ed4179dd6e5839deca902ac0e0148f" }
+matte-sdk = { git = "https://github.com/RichardDorian/Matte", rev = "a2e435e9c1ed4179dd6e5839deca902ac0e0148f" }
 # Encore's values on /data and /cache when sandboxed: the store matte-app
 # keeps them in when it isn't.
-matte-storage = { git = "https://github.com/RichardDorian/Matte", rev = "9d26d50b364c8ce5f2b861383145aff1a01c936a" }
+matte-storage = { git = "https://github.com/RichardDorian/Matte", rev = "a2e435e9c1ed4179dd6e5839deca902ac0e0148f" }
 # The UI's generated code uses slint directly: the same version as the SDK.
 slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2"] }
 # Not used directly: loads fontconfig at run time in Slint's font stack
@@ -58,7 +56,7 @@ ureq = { version = "2.12", default-features = false, features = ["tls"] }
 url = "2"
 
 [build-dependencies]
-matte-app-build = { git = "https://github.com/RichardDorian/Matte", rev = "9d26d50b364c8ce5f2b861383145aff1a01c936a" }
+matte-app-build = { git = "https://github.com/RichardDorian/Matte", rev = "a2e435e9c1ed4179dd6e5839deca902ac0e0148f" }
 
 [dev-dependencies]
 png = "0.18"

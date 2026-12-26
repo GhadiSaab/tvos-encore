@@ -105,6 +105,7 @@ jobs:
             "org.opencontainers.image.licenses": "GPL-3.0-or-later"
           }')
           echo "$annotations" | jq '{"$manifest": .}' > annotations.json
+          cp encore-icon.png dist/icon.png
           cp encore-tile.png dist/banner.png
           umask 077
           printf '%s' "$COSIGN_KEY" > cosign.key
@@ -117,6 +118,7 @@ jobs:
               --annotation-file ../annotations.json \
               --config manifest-$arch.json:application/vnd.matte.app.config.v1+json \
               payload-$arch.tar.zst:application/vnd.matte.app.payload.v1.tar+zstd \
+              icon.png:application/vnd.matte.app.icon.v1+png \
               banner.png:application/vnd.matte.app.banner.v1+png
             desc=$(oras manifest fetch --descriptor "$REPO:$VERSION-$arch")
             # All four flags are needed with cosign 3: without

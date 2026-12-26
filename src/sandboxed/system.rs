@@ -1,10 +1,10 @@
-//! [`System`] on one of the two SDKs (`super::sdk`): what Encore says and
-//! hears, in the SDK's words.
+//! [`System`] on `matte-sdk`: what Encore says and hears, in the SDK's words.
 
-use super::{platform, sdk};
+use super::platform;
 use crate::host::Event;
 use crate::sandboxed::{Answer, Heard, System};
 use matte_app::{Action, Channel, ChannelKind, TextRequest, Tone};
+use matte_sdk as sdk;
 use std::cell::RefCell;
 use std::rc::Rc;
 use tvos_encore::audio::Pipe;
@@ -45,7 +45,7 @@ impl System for Sdk {
                     Some(a) => Heard::Event(Event::Action(a)),
                     None => return,
                 },
-                E::Open(uri) => Heard::Event(Event::Open(uri)),
+                E::Open(intent) => Heard::Event(Event::Open(intent)),
                 E::Visible(v) => Heard::Event(Event::Visible(v)),
                 E::Text(text) => Heard::Text(text),
                 E::Stop => Heard::Event(Event::Stop),

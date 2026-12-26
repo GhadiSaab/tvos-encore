@@ -1,7 +1,6 @@
 //! Slint on matte-sdk: the platform Encore's UI runs on when sandboxed
 //! (`system.rs` installs it). Matte's `examples/hello-sandboxed/src/platform.rs`,
-//! as it says to: copied, not changed but for these lines and the SDK's
-//! name (`super::sdk`: `mod.rs` says why there are two).
+//! as it says to: copied, not changed but for these lines.
 //!
 //! - Slint's software renderer draws into the surface's buffer 0, at the
 //!   stage's size (1920x1080 times the screen's scale, the first `Resize`).
@@ -15,7 +14,7 @@
 //! - Everything else the system says goes to the handler of [`on_event`],
 //!   on the UI thread.
 
-use super::sdk::{self, App, Event, Rect};
+use matte_sdk::{App, Event, Rect};
 use slint::platform::software_renderer::{MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType};
 use slint::platform::{EventLoopProxy, Platform, WindowAdapter, WindowEvent};
 use slint::{EventLoopError, PhysicalSize, PlatformError};
@@ -66,7 +65,7 @@ fn deliver(e: Event) {
 
 struct Proxy {
     jobs: Arc<Mutex<Vec<Job>>>,
-    waker: sdk::Waker,
+    waker: matte_sdk::Waker,
 }
 
 impl EventLoopProxy for Proxy {

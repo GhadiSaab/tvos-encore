@@ -14,11 +14,13 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use tvos_encore::audio::Pipe;
 
+pub use matte_sdk::Intent;
+
 /// What Matte says, for Encore.
 #[derive(Debug)]
 pub enum Event {
     Action(Action),
-    Open(Option<String>),
+    Open(Intent),
     ReduceMotion(bool),
     /// Covered (false) or uncovered by the system.
     Visible(bool),
@@ -176,7 +178,8 @@ impl Host {
                 use matte_app::{AudioEvent, Event as E};
                 let e = match e {
                     E::Action { action, .. } => Event::Action(action),
-                    E::Open(uri) => Event::Open(uri),
+                    E::Open(matte_app::Intent::Launch) => Event::Open(Intent::Launch),
+                    E::Open(matte_app::Intent::Uri { uri }) => Event::Open(Intent::Uri(uri)),
                     E::Preferences(p) => Event::ReduceMotion(p.reduce_motion),
                     E::Visible(v) => Event::Visible(v),
                     E::Audio(AudioEvent::Started { path }) => Event::AudioStarted(Pipe::Path(path)),
