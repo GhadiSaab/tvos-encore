@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-26
+
+- An artist's page shows their albums again.
+- A part of your music that fails is asked for again and kept.
+
 ## [0.8.0] - 2026-12-26
 
 - Migrated to Matte's intents (`schemaVersion` 2) and required app pictures
