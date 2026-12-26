@@ -136,6 +136,20 @@ fn a_page_plays_from_any_song_and_shuffles() {
 }
 
 #[test]
+fn a_song_s_album_has_a_name_signed_out() {
+    let next = message(
+        "signed-out-next",
+        r#"{"type":"queue_changed","previous":[],"upcoming":[{"uid":"0","source":"context","item":{"uri":"spotify:track:t9","entity_type":"track","decorations":{"identity":{"name":"Song"},"creators":[{"decorations":{"identity":{"name":"Mira"}}}],"parent":{"entity":{"uri":"spotify:album:unknown","entity_type":"album","decorations":{"identity":{"name":"X"}}}},"playback":{"duration_ms":1000}}}}]}"#,
+    );
+    // Sign out in Settings; what comes next, its page, Album.
+    let (p, log) = render("signed-out-album", &format!("playing-demo back right right right down down ok info {next} menu ok right right ok"));
+    assert!(log.contains("Signed out of Spotify"), "{log}");
+    let buf = load(&p);
+    let title = (280..330).any(|y| (620..1000).any(|x| buf[(y * 1920 + x) * 3..][..3] == TEXT));
+    assert!(title, "the album's page has no title");
+}
+
+#[test]
 fn search_finds_music_and_opens_links() {
     let (_, log) = render("search-keyboard", "playing-demo back right ok");
     assert!(keyboard(&log).contains(r#""title":"Search Spotify or paste a link""#), "{log}");
