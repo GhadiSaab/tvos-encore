@@ -57,7 +57,9 @@ export component NowPlayingScreen inherits Rectangle {
         Heading {
             text: TrackView.title;
             font-size: TrackView.title.character-count > 26 ? 56px : 72px;
-            max-height: 180px;
+            // Three lines, then an ellipsis. (A layout gives wrapped text all
+            // its lines, whatever its max-height.)
+            height: min(self.preferred-height, 206px);
             overflow: elide;
         }
         HorizontalLayout {

@@ -52,7 +52,9 @@ export component PageScreen inherits Rectangle {
             Heading {
                 text: PageView.card.title;
                 font-size: PageView.card.title.character-count > 30 ? 56px : 72px;
-                max-height: 170px;
+                // Two lines, then an ellipsis. (A layout gives wrapped text
+                // all its lines, whatever its max-height.)
+                height: min(self.preferred-height, PageView.card.title.character-count > 30 ? 138px : 176px);
                 overflow: elide;
             }
             if PageView.card.subtitle != "": Text {
