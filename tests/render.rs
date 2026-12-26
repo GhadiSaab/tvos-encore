@@ -152,6 +152,17 @@ fn search_finds_music_and_opens_links() {
 }
 
 #[test]
+fn a_link_opened_over_the_phone_s_code_closes_its_page() {
+    let link = "open:spotify:album:citylights";
+    // Signing in, and changing the key.
+    let (_, log) = render("link-sign-in", &format!("account-demo {link}"));
+    assert!(log.contains("the phone's page is closed"), "{log}");
+    let (p, log) = render("link-change-key", &format!("waiting-demo right right right down down down ok {link}"));
+    assert!(log.contains("the phone's page is closed"), "{log}");
+    assert_ne!(pixel(&p, 1280, 216), FOCUS, "the code is gone");
+}
+
+#[test]
 fn the_library_opens_liked_songs() {
     let (_, log) = render("library-liked", "library-demo down ok ok");
     assert!(log.contains(r#"Uris { uris: ["spotify:track:nightdrive""#), "{log}");
