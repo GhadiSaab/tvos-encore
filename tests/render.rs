@@ -272,6 +272,29 @@ fn a_song_is_remembered_with_its_name_which_soloist_tells_after_its_uri() {
     assert_eq!(saved.matches("spotify:track:later").count(), 1, "once, with its name: {saved}");
 }
 
+#[test]
+fn forgetting_the_account_forgets_its_podcasts_too() {
+    // An episode ten minutes in, then another: the first one's place is kept.
+    let episode = |id: &str| {
+        message(
+            &format!("episode-{id}"),
+            &format!(
+                r#"{{"type":"playback_state","status":"playing","item":{{"uri":"spotify:episode:{id}","entity_type":"episode",
+                "decorations":{{"identity":{{"name":"Episode {id}"}},"playback":{{"duration_ms":3600000}}}}}},"context":null,
+                "position":{{"position_ms":600000,"timestamp_ms":0,"speed":1.0}},"volume":50,"is_active":true,
+                "options":{{"shuffle":false,"repeat":"off","playback_speed":1.0,"modes":{{}}}},"available_actions":{{}}}}"#
+            ),
+        )
+    };
+    let playing = format!("waiting-demo {} {} back", episode("one"), episode("two"));
+    let kept = |name: &str| walk(&dir().join(format!("data-{name}"))).into_iter().any(|p| p.ends_with("episode-progress"));
+    render("episodes-kept", &playing);
+    assert!(kept("episodes-kept"));
+    let (_, log) = render("episodes-forgotten", &format!("{playing} right right right down down down down ok ok"));
+    assert!(log.contains("The account was forgotten"), "{log}");
+    assert!(!kept("episodes-forgotten"), "nothing left of them, even with one playing");
+}
+
 fn walk(dir: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
     for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
