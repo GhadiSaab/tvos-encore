@@ -115,6 +115,15 @@ fn uris_query(uris: &[&str]) -> String {
 /// enough to load in a moment.
 const MAX_LIST: usize = 500;
 
+/// The most albums Spotify sends of an artist's at once (since 2026; it
+/// answers 400 to more), and how many their page shows.
+const ARTIST_ALBUMS_PAGE: usize = 10;
+const ARTIST_ALBUMS: u64 = 30;
+
+fn artist_albums_url(id: &str, at: usize) -> String {
+    format!("{BASE}/artists/{id}/albums?include_groups=album,single&limit={ARTIST_ALBUMS_PAGE}&offset={at}")
+}
+
 /// Where the pages after a list's first start. None after an empty one:
 /// Spotify has nothing to list, whatever total it gives.
 fn rest_at(sent: usize, total: Option<u64>, step: usize) -> impl Iterator<Item = usize> {
@@ -219,6 +228,16 @@ impl Api {
         Ok(a)
     }
 
+    /// An artist's albums and singles, the newest `ARTIST_ALBUMS`.
+    fn artist_albums(&self, id: &str) -> Result<Vec<Option<RawAlbum>>> {
+        let url = |at: usize| artist_albums_url(id, at);
+        let first: ApiPage<Option<RawAlbum>> = self.get(&url(0))?;
+        let mut albums = first.items;
+        let total = first.total.map(|t| t.min(ARTIST_ALBUMS));
+        self.rest(&mut albums, first.sent, total, ARTIST_ALBUMS_PAGE, url);
+        Ok(albums)
+    }
+
     fn album_tracks(a: FullAlbum) -> (String, Vec<Item>) {
         let cover = tile_image(&a.images);
         let tracks = a
@@ -292,7 +311,7 @@ impl Api {
             }
             Kind::Artist => {
                 let (a, top, albums) = std::thread::scope(|s| {
-                    let albums = s.spawn(|| self.page::<Option<RawAlbum>>(&format!("{BASE}/artists/{id}/albums?include_groups=album,single&limit=30")));
+                    let albums = s.spawn(|| self.artist_albums(&id));
                     let a = self.get::<FullArtist>(&format!("{BASE}/artists/{id}"));
                     let top = a.as_ref().map_err(Clone::clone).and_then(|a| self.popular(&a.name, &a.uri));
                     (a, top, joined(albums.join()))
@@ -949,6 +968,15 @@ fn join_names<'a>(names: impl Iterator<Item = &'a str>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_artist_s_albums_are_asked_ten_at_a_time() {
+        assert!(artist_albums_url("a", 20).ends_with("/artists/a/albums?include_groups=album,single&limit=10&offset=20"));
+        let rest = |sent, total: u64| rest_at(sent, Some(total.min(ARTIST_ALBUMS)), ARTIST_ALBUMS_PAGE).collect::<Vec<_>>();
+        assert_eq!(rest(10, 214), [10, 20], "thirty of them");
+        assert_eq!(rest(10, 12), [10]);
+        assert!(rest(7, 7).is_empty());
+    }
 
     #[test]
     fn library_uris_are_one_escaped_list() {
