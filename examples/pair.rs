@@ -18,7 +18,7 @@ fn main() {
     let mut client_id = args.windows(2).find(|w| w[0] == "--client-id").map(|w| w[1].clone()).unwrap_or_default();
     let steps = Steps { key: args.iter().any(|a| a == "--key"), account: true };
     let (tx, rx) = mpsc::channel();
-    let pairing = Pairing::start("this computer", steps, &client_id, move |m| {
+    let pairing = Pairing::start("this computer", steps, &client_id, move |m, _| {
         let _ = tx.send(m);
     })
     .expect("the pairing relay");
