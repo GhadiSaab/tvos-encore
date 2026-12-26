@@ -232,7 +232,9 @@ impl Encore {
             return;
         }
         let item = self.music.item(uri);
+        // It leaves the screen with the QR code: nobody listens any more.
         self.account.changing_key = false;
+        self.unpair();
         self.nav.pages.clear();
         self.nav.home();
         // A song plays, once the TV was picked in Spotify; until then its
