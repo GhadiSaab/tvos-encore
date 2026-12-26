@@ -212,18 +212,17 @@ impl Encore {
     /// Matte ended a stream; `err`: why, if it isn't as asked.
     pub fn audio_ended(&mut self, err: Option<String>) {
         let news = self.player.turns.ended(err.is_some(), Instant::now());
-        match (err, news) {
-            (Some(err), turns::News::Ask(calls)) => {
-                trace::info(format_args!("Matte's player ended a stream of no use any more: {err}"));
-                calls.into_iter().for_each(|c| self.ask_player(c));
-            }
-            (Some(err), _) => {
-                trace::warn(format_args!("Matte's player ended the stream: {err}"));
-                // The player stopped it: tell the phone it is paused.
-                self.app.flash(err, Tone::Warning);
-                self.player.send(Command::Pause);
-            }
+        match (&err, &news) {
+            (Some(err), turns::News::Ask(_)) => trace::info(format_args!("Matte's player ended a stream of no use any more: {err}")),
+            (Some(err), _) => trace::warn(format_args!("Matte's player ended the stream: {err}")),
             (None, _) => trace::info("Matte's player ended the stream"),
+        }
+        let (calls, trouble) = after_the_end(err, news);
+        calls.into_iter().for_each(|c| self.ask_player(c));
+        if let Some(err) = trouble {
+            // The player stopped it: tell the phone it is paused.
+            self.app.flash(err, Tone::Warning);
+            self.player.send(Command::Pause);
         }
     }
 
@@ -484,6 +483,15 @@ impl Encore {
     }
 }
 
+/// A stream ended: what to ask Matte for next (the stream that waited,
+/// however this one ended), and what to tell the viewer, if the sound is over.
+fn after_the_end(err: Option<String>, news: turns::News) -> (Vec<SinkCall>, Option<String>) {
+    match news {
+        turns::News::Ask(calls) => (calls, None),
+        _ => (Vec::new(), err),
+    }
+}
+
 /// A song or where it plays from, for the log: Soloist tells the URI first,
 /// the name a moment later.
 fn entity(e: &Option<tvos_encore::soloist::Entity>) -> String {
@@ -533,6 +541,24 @@ mod tests {
     fn spotify_shows_the_matte_name_with_accents_and_spaces() {
         assert_eq!(system_name(Some("Télé du salon"), Some("tele-du-salon")), "Télé du salon");
         assert_eq!(system_name(Some("Bedroom TV"), None), "Bedroom TV");
+    }
+
+    #[test]
+    fn a_stream_that_waited_is_asked_for_however_the_last_one_ended() {
+        let start = |gen| SinkCall::Start { gen, rate: 44_100, channels: 2 };
+        let now = Instant::now();
+        for err in [None, Some("the sound couldn't start".to_string())] {
+            let mut turns = Turns::default();
+            turns.call(start(1), now);
+            turns.started(now);
+            // A seek just after: the next stream waits for this one to settle.
+            assert!(turns.call(start(2), now).is_empty());
+            let news = turns.ended(err.is_some(), now);
+            assert_eq!(after_the_end(err, news), (vec![start(2)], None));
+        }
+        // Nothing waited: the viewer is told of trouble, and only of that.
+        assert_eq!(after_the_end(None, turns::News::Current), (vec![], None));
+        assert_eq!(after_the_end(Some("trouble".into()), turns::News::Current), (vec![], Some("trouble".into())));
     }
 
     #[test]
