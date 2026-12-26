@@ -642,6 +642,11 @@ impl Encore {
             return self.settings_action(a);
         }
         let rows = self.rows(self.nav.tab);
+        // The rows went from under the focus (Spotify refused the music, the
+        // TV was picked): only the bar is left to be on.
+        if rows.is_empty() {
+            return self.nav.focus_bar();
+        }
         let lens: Vec<usize> = rows.iter().map(Row::len).collect();
         let tab = self.nav.tab;
         let grid = &mut self.nav.grids[tab as usize];
