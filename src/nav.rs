@@ -863,10 +863,13 @@ impl Encore {
             Button::Like | Button::Follow => self.toggle_saved(&h),
             Button::Queue => self.add_to_queue(&h),
             Button::Album => {
-                let kind = if h.kind == Kind::Episode { Kind::Show } else { Kind::Album };
-                self.open(Page::detail(Item { uri: h.album_uri.clone(), kind, ..Default::default() }));
+                let page = Page::detail(self.music.item(h.album_uri.clone()));
+                self.open(page);
             }
-            Button::Artist => self.open(Page::detail(Item { uri: h.artist_uri.clone(), kind: Kind::Artist, ..Default::default() })),
+            Button::Artist => {
+                let page = Page::detail(self.music.item(h.artist_uri.clone()));
+                self.open(page);
+            }
         }
     }
 
