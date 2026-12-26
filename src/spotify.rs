@@ -115,6 +115,13 @@ fn uris_query(uris: &[&str]) -> String {
 /// enough to load in a moment.
 const MAX_LIST: usize = 500;
 
+/// Where the pages after a list's first start. None after an empty one:
+/// Spotify has nothing to list, whatever total it gives.
+fn rest_at(sent: usize, total: Option<u64>, step: usize) -> impl Iterator<Item = usize> {
+    let total = if sent == 0 { 0 } else { (total.unwrap_or(0) as usize).min(MAX_LIST) };
+    (sent..total).step_by(step)
+}
+
 fn joined<T>(r: std::thread::Result<Result<T>>) -> Result<T> {
     r.unwrap_or_else(|_| Err(Error::Decode("a request panicked".into())))
 }
@@ -188,8 +195,7 @@ impl Api {
     /// The rest of a list Spotify sends in pages, after its first, `items`
     /// (`sent` of them): the other pages side by side, up to `MAX_LIST` in all.
     fn rest<T: DeserializeOwned + Send>(&self, items: &mut Vec<T>, sent: usize, total: Option<u64>, step: usize, url: impl Fn(usize) -> String) {
-        let total = (total.unwrap_or(0) as usize).min(MAX_LIST);
-        let urls: Vec<String> = (sent.max(1)..total).step_by(step).map(url).collect();
+        let urls: Vec<String> = rest_at(sent, total, step).map(url).collect();
         let pages: Vec<_> = std::thread::scope(|s| {
             let running: Vec<_> = urls.iter().map(|u| s.spawn(move || self.page::<T>(u))).collect();
             running.into_iter().map(|h| joined(h.join())).collect()
@@ -1011,6 +1017,16 @@ mod tests {
         assert_eq!(recent.items.len(), 1);
         let albums: ApiPage<Option<RawAlbum>> = read(br#"{"items":[null,{"uri":"spotify:album:a","release_date":null}]}"#).unwrap();
         assert_eq!(albums.items.into_iter().flatten().count(), 1);
+    }
+
+    #[test]
+    fn the_rest_of_a_list_is_asked_for_after_what_came() {
+        let at = |sent, total| rest_at(sent, total, 50).collect::<Vec<_>>();
+        assert_eq!(at(50, Some(120)), [50, 100]);
+        assert_eq!(at(100, Some(120)), [100]);
+        assert_eq!(at(50, Some(10_000)).last(), Some(&(MAX_LIST - 50)), "never more than MAX_LIST");
+        assert!(at(50, Some(50)).is_empty() && at(50, None).is_empty(), "all of it came");
+        assert!(at(0, Some(500)).is_empty(), "an empty first page: nothing to ask for");
     }
 
     #[test]
