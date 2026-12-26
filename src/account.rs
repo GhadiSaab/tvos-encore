@@ -30,6 +30,9 @@ pub struct Account {
     pub client_id: String,
     /// The phone's page, listening, and its address for the QR code.
     pub pairing: Option<Pairing>,
+    /// The page before it, for a phone that scanned that one: a key typed
+    /// on the TV changes the code while the phone may be halfway.
+    scanned: Option<Pairing>,
     pub url: String,
     /// Setting up: the steps stay on screen, ticked off as the phone
     /// sends each, until the last is done or the viewer leaves it for later.
@@ -54,6 +57,7 @@ impl Account {
             session: oauth::Shared::new(session),
             client_id,
             pairing: None,
+            scanned: None,
             url: String::new(),
             setup,
             changing_key: false,
@@ -76,6 +80,7 @@ impl Account {
             log::info!("encore: the phone's page is closed");
         }
         self.pairing = None;
+        self.scanned = None;
         self.url.clear();
     }
 }
@@ -112,11 +117,15 @@ impl Encore {
     fn pair(&mut self, steps: Steps) {
         log::info!("encore: the phone's page asks for: {steps:?}");
         self.account.pairing = None;
+        self.account.scanned = None;
         if matte_app::headless() {
             self.account.url = crate::demo::PAIR_URL.into();
             return;
         }
-        match Pairing::start(&self.player.device_name, steps, self.account.client_id.trim(), |m| post(move |e| e.paired(m))) {
+        match Pairing::start(&self.player.device_name, steps, self.account.client_id.trim(), |m, verifier| {
+            let verifier = verifier.to_string();
+            post(move |e| e.paired(m, &verifier))
+        }) {
             Ok(p) => {
                 self.account.url = p.url().to_string();
                 self.account.pairing = Some(p);
@@ -132,8 +141,8 @@ impl Encore {
         self.account.unpair();
     }
 
-    /// What the phone sent.
-    fn paired(&mut self, m: pair::Message) {
+    /// What the phone sent, from the page with this `verifier`.
+    fn paired(&mut self, m: pair::Message, verifier: &str) {
         if let Some(key) = m.key {
             self.save_key(key);
         }
@@ -141,17 +150,20 @@ impl Encore {
             self.save_client_id(id);
         }
         if let Some(code) = m.code {
-            self.sign_in(code);
+            self.sign_in(code, verifier);
         }
     }
 
     /// A key typed on the TV.
     pub fn key(&mut self, key: String) {
         // Setting up, the phone's page still asks for it: only signing in is
-        // left. (A key from the phone keeps its page: the sign-in comes from
-        // there next, for the same code.)
+        // left. The page before still counts: a phone may have it open. (A
+        // key from the phone keeps its page: the sign-in comes from there
+        // next, for the same code.)
         if self.save_key(key) && self.account.setup && !self.account.signed_in() {
+            let page = self.account.pairing.take_if(|p| p.steps() != SIGN_IN);
             self.pair_for(SIGN_IN);
+            self.account.scanned = page;
         }
     }
 
@@ -307,8 +319,12 @@ impl Encore {
     }
 
     /// The phone's sign-in code, for a session.
-    fn sign_in(&mut self, code: String) {
-        let Some(verifier) = self.account.pairing.as_ref().map(|p| p.verifier().to_string()) else { return };
+    fn sign_in(&mut self, code: String, verifier: &str) {
+        // Its page was closed meanwhile.
+        if ![&self.account.pairing, &self.account.scanned].into_iter().flatten().any(|p| p.verifier() == verifier) {
+            return;
+        }
+        let verifier = verifier.to_string();
         let client_id = self.account.client_id.trim().to_string();
         self.web.run(move || {
             let result = oauth::exchange(&client_id, &verifier, &code);

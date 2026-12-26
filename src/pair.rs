@@ -55,16 +55,17 @@ pub struct Pairing {
 }
 
 impl Pairing {
-    /// Listen for the phone; `on` gets each message (on the relay's thread).
-    pub fn start(device: &str, steps: Steps, client_id: &str, on: impl Fn(Message) + Send + 'static) -> io::Result<Self> {
+    /// Listen for the phone; `on` gets each message (on the relay's thread)
+    /// and this page's `verifier`.
+    pub fn start(device: &str, steps: Steps, client_id: &str, on: impl Fn(Message, &str) + Send + 'static) -> io::Result<Self> {
         let topic = format!("encore-{}", hex(&random(16)?));
         let key = random(32)?;
         let verifier = B64.encode(random(32)?);
         let url = page_url(&topic, &key, device, steps, client_id, &challenge(&verifier));
         let cipher = Aes256Gcm::new_from_slice(&key).map_err(io::Error::other)?;
         let stop = Arc::new(AtomicBool::new(false));
-        let s = stop.clone();
-        std::thread::Builder::new().name("encore-pair".into()).spawn(move || listen(RELAY, &topic, &cipher, &s, on))?;
+        let (s, v) = (stop.clone(), verifier.clone());
+        std::thread::Builder::new().name("encore-pair".into()).spawn(move || listen(RELAY, &topic, &cipher, &s, |m| on(m, &v)))?;
         Ok(Self { url, steps, verifier, stop })
     }
 
