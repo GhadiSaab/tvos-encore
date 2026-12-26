@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [0.8.2] - 2026-12-26
+
+- A key typed on the TV no longer cuts the phone off.
+- A link opened over a QR code closes the phone's page.
+- A song's album and artist have a name signed out.
+- A very long title no longer runs into what is under it.
+- Names in Arabic are written.
+
 ## [0.8.1] - 2026-12-26
 
 - An artist's page shows their albums again.
