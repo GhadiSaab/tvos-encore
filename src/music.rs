@@ -118,6 +118,16 @@ impl Music {
         self.version += 1;
     }
 
+    /// What a link names, as Encore knows it (its name, its album, its
+    /// picture), or in words of its own until Spotify says.
+    pub fn item(&self, uri: String) -> Item {
+        let c = &self.catalog;
+        let shelves = [&self.recent.recent, &c.recent, &c.playlists, &c.albums, &c.artists, &c.shows, &c.top_tracks, &c.top_artists];
+        let episodes = self.episodes.places.iter().map(|p| &p.item);
+        let known = shelves.into_iter().flatten().chain(episodes).find(|i| i.uri == uri && !i.title.is_empty()).cloned();
+        known.unwrap_or_else(|| Item::from_uri(uri))
+    }
+
     pub fn is_saved(&self, uri: &str) -> bool {
         self.saved.get(uri).copied().unwrap_or(false)
     }
@@ -289,6 +299,25 @@ mod tests {
         assert!(m.search.query.is_empty() && !m.search.searching);
         assert_eq!(m.search.history, ["lo-fi"]);
         assert!(m.version > version, "the rows are made again");
+    }
+
+    #[test]
+    fn a_link_always_has_a_name() {
+        let named = |kind: &str, title: &str| Item { title: title.into(), ..Item::from_uri(format!("spotify:{kind}:{title}")) };
+        let mut m = Music::new(Library { recent: vec![named("track", "Played")] }, vec![]);
+        m.catalog.playlists = vec![named("playlist", "Mine")];
+        m.catalog.albums = vec![named("album", "Saved")];
+        m.catalog.shows = vec![named("show", "Followed")];
+        let mut episode = named("episode", "Halfway");
+        episode.duration_ms = 3_600_000;
+        m.episodes.note(&episode, 600_000, 0, 1);
+        for known in [named("track", "Played"), named("playlist", "Mine"), named("album", "Saved"), named("show", "Followed"), episode] {
+            assert_eq!(m.item(known.uri.clone()), known);
+        }
+        // Not known, or played before Soloist told its name.
+        m.recent.recent.push(Item { uri: "spotify:album:new".into(), ..Default::default() });
+        let new = m.item("spotify:album:new".into());
+        assert_eq!((new.kind, new.title.as_str()), (Kind::Album, "Spotify album"));
     }
 
     #[test]

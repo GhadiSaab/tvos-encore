@@ -15,7 +15,7 @@ use matte_app::{Channel, ChannelKind, ContentItem, Tone};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
-use tvos_encore::catalog::{self, Item, Kind};
+use tvos_encore::catalog::{self, Item};
 use tvos_encore::episodes::{Episodes, Progress};
 use tvos_encore::spotify::Catalog;
 
@@ -231,10 +231,7 @@ impl Encore {
             self.home.pending = Some(link.to_string());
             return;
         }
-        let kind = Kind::parse(uri.split(':').nth(1).unwrap_or_default());
-        // What Encore knows of it (its album, its picture), if anything.
-        let known = self.music.recent.recent.iter().chain(self.music.catalog.playlists.iter()).find(|i| i.uri == uri).cloned();
-        let item = known.unwrap_or(Item { uri, kind, ..Default::default() });
+        let item = self.music.item(uri);
         self.account.changing_key = false;
         self.nav.pages.clear();
         self.nav.home();
@@ -315,6 +312,7 @@ fn rect_distance(x: f32, y: f32, x0: f32, y0: f32, side: f32, r: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tvos_encore::catalog::Kind;
 
     fn item(uri: &str, kind: Kind) -> Item {
         Item { uri: uri.into(), kind, title: uri.into(), ..Default::default() }
