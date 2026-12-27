@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.8.3] - 2026-12-27
+
+- Spotify's player starts on ARM again.
+
 ## [0.8.2] - 2026-12-26
 
 - A key typed on the TV no longer cuts the phone off.
