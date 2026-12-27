@@ -28,6 +28,8 @@ mod images;
 mod music;
 mod nav;
 mod player;
+#[cfg(feature = "profile-sandbox")]
+mod profile;
 mod sandboxed;
 mod work;
 
@@ -111,6 +113,10 @@ fn post(f: impl FnOnce(&mut Encore) + Send + 'static) {
 }
 
 fn main() {
+    #[cfg(feature = "profile-sandbox")]
+    if profile::enabled() {
+        profile::start();
+    }
     let app = match host::start() {
         Ok(a) => {
             let how = if a.sandboxed() { "sandboxed" } else { "installed" };
@@ -169,6 +175,13 @@ fn main() {
             e.player.device_name = "Living room".into();
             e.status(tvos_encore::manager::Status::NeedKey);
         });
+        #[cfg(feature = "profile-sandbox")]
+        if profile::enabled() {
+            with(|e| {
+                demo::step(e, "home-demo");
+                e.music.touch();
+            });
+        }
         app.on_script_step(|step| {
             let mut handled = false;
             with(|e| {

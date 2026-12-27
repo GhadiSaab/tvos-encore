@@ -138,6 +138,8 @@ impl Platform for TvPlatform {
         let (mut free, mut frame_due, mut ready) = (true, true, false);
         loop {
             slint::platform::update_timers_and_animations();
+            #[cfg(feature = "profile-sandbox")]
+            let work = Instant::now();
             let jobs = std::mem::take(&mut *self.jobs.lock().unwrap());
             for job in jobs {
                 job();
@@ -146,6 +148,10 @@ impl Platform for TvPlatform {
                 return Ok(());
             }
             if free && frame_due {
+                #[cfg(feature = "profile-sandbox")]
+                let begin = Instant::now();
+                #[cfg(feature = "profile-sandbox")]
+                let jobs_us = work.elapsed().as_micros();
                 let mut damage = Vec::new();
                 let bytes = surface.buffer_mut(0);
                 // The buffer is R, G, B, A bytes, premultiplied: what
@@ -164,6 +170,8 @@ impl Platform for TvPlatform {
                         eprintln!("commit: {e}");
                     }
                     (free, frame_due) = (false, false);
+                    #[cfg(feature = "profile-sandbox")]
+                    eprintln!("frame_us {} jobs_us {jobs_us} at_ms {}", begin.elapsed().as_micros(), self.start.elapsed().as_millis());
                     if !ready {
                         // An update that never says so is rolled back.
                         let _ = app.ready();
@@ -194,7 +202,13 @@ impl Platform for TvPlatform {
                         deliver(Event::Stop);
                         return Ok(());
                     }
-                    e => deliver(e),
+                    e => {
+                        #[cfg(feature = "profile-sandbox")]
+                        let action = Instant::now();
+                        deliver(e);
+                        #[cfg(feature = "profile-sandbox")]
+                        eprintln!("event_us {}", action.elapsed().as_micros());
+                    }
                 }
                 next = app.try_next_event();
             }
