@@ -28,3 +28,8 @@ idle reading, outside the timed interval.
 
 This excludes the shell's copy or import, composition, scanout, network,
 audio and the rest of the app cgroup. Check those separately on the box.
+
+For fault injection with a real render node set `ENCORE_REJECT=AttachDmabuf`
+or `ENCORE_REJECT=Commit` (the sixth GPU commit). Check for continued
+software frames after the warning. Set `ENCORE_FINISH=1` for a synchronous
+GPU diagnostic that includes a GL finish before handing each buffer off.

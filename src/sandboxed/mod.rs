@@ -1,8 +1,6 @@
 //! Encore as a sandboxed app: the system's APIs in `$MATTE_API_DIR`.
 
-// Matte's file as it is: `platform::app` goes unused here, and its
-// handler's type is spelled out.
-#[allow(dead_code, clippy::type_complexity)]
+mod gpu;
 mod platform;
 mod system;
 

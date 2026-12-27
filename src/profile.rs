@@ -1,8 +1,9 @@
 //! Offline benchmark of the sandbox event loop. No Spotify or system data.
 //! Run with --features profile-sandbox and --headless --profile-sandbox
 //! in an empty working directory. The simulated shell discards the pixels.
+use matte_api::{rpc, Connection};
 use serde_json::{json, Value};
-use std::io::{BufRead, BufReader, Write};
+use std::io::Write;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::mpsc::{channel, Sender};
 use std::thread;
@@ -17,26 +18,37 @@ fn send(s: &mut UnixStream, message: Value) {
 }
 
 fn serve(s: UnixStream, tx: Sender<(usize, bool)>) {
-    let mut reader = BufReader::new(s);
+    let mut c = Connection::new(s);
     let mut gpu = false;
-    loop {
-        let mut bytes = vec![];
-        if reader.read_until(0, &mut bytes).unwrap() == 0 {
-            return;
-        }
-        bytes.pop();
-        let req: Value = serde_json::from_slice(&bytes).unwrap();
-        let method = req["method"].as_str().unwrap();
+    let mut attached = [false; matte_api::ui::MAX_BUFFERS as usize];
+    let mut commits = 0;
+    while let Ok(req) = rpc::recv_request(&mut c) {
         let mut reply = json!({});
-        match method.rsplit('.').next().unwrap() {
-            "Events" => continue,
+        let slot = || req.parameters["buffer_index"].as_u64().unwrap() as usize;
+        let method = req.method.rsplit('.').next().unwrap();
+        if (method == "AttachDmabuf" || (gpu && method == "Commit" && commits == 5)) && std::env::var("ENCORE_REJECT").as_deref() == Ok(method) {
+            rpc::reply_error(&mut c, &matte_api::Fault::new(matte_api::ui::ERROR_BUSY, json!({}))).unwrap();
+            continue;
+        }
+        match method {
             "CreateSurface" => reply = json!({"surface":1}),
             "GetRenderNode" => reply = json!({"path":std::env::var("ENCORE_NODE").ok()}),
-            "AttachDmabuf" => gpu = true,
-            "Commit" => tx.send((req["parameters"]["buffer_index"].as_u64().unwrap() as usize, gpu)).unwrap(),
+            "AttachDmabuf" | "AttachBuffer" => {
+                gpu = method == "AttachDmabuf";
+                assert!(!req.fds.is_empty());
+                if gpu {
+                    assert_eq!(req.fds.len(), req.parameters["pitches"].as_array().unwrap().len());
+                }
+                attached[slot()] = true;
+            }
+            "Commit" => {
+                assert!(attached[slot()]);
+                commits += 1;
+                tx.send((slot(), gpu)).unwrap();
+            }
             _ => {}
         }
-        send(reader.get_mut(), json!({"parameters":reply}));
+        rpc::reply(&mut c, &reply, false, &[]).unwrap();
     }
 }
 
@@ -86,6 +98,9 @@ fn run_clock(rx: std::sync::mpsc::Receiver<(usize, bool)>, mut event: impl FnMut
             frames += 1;
             if let Some(sent) = key.take() {
                 eprintln!("key_us {}", Instant::now().duration_since(sent).as_micros());
+            }
+            if gpu {
+                assert_ne!(held, Some(slot));
             }
             if let Some(i) = if gpu { held.replace(slot) } else { Some(slot) } {
                 event(json!({"kind":"released","buffer_index":i}));

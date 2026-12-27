@@ -213,6 +213,9 @@ to the rest of the TV. It needs a Matte with the audio stream for
 sandboxed apps (`audio`,
 [RichardDorian/Matte#146](https://github.com/RichardDorian/Matte/pull/146)).
 Soloist runs from memory there: nothing an app writes may run.
+The `gpu` permission lets Encore draw through Matte's render node. It falls
+back to software if the node or GPU surface is unavailable. See the
+[offline renderer benchmark](docs/performance.md).
 
 Matte no longer installs the `.tar.gz` package that releases also carry.
 
