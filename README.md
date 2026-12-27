@@ -166,7 +166,8 @@ is no client secret anywhere, and the refresh token stays on the TV.
   Connect receiver. When the TV is one of the signed-in account's
   devices, Encore starts music through the Web API so an album plays from
   the song you chose, with its queue; otherwise Soloist plays the URI
-  itself. Nothing is reverse-engineered.
+  itself. It knows the TV by Soloist's own ID, so another TV with the same
+  name doesn't get the music. Nothing is reverse-engineered.
 - **Soloist isn't in the package.** Spotify doesn't allow redistributing
   it: Encore downloads it from Spotify's CDN, about 15 MB, the first time,
   checks for a new build every three days and keeps the last one that
