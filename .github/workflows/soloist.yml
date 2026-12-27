@@ -1,0 +1,46 @@
+# Spotify changes Soloist without notice, and Encore downloads the newest:
+# check that it still finds its libraries in the sandboxed payload, on each
+# pull request and every day.
+name: Soloist
+
+on:
+  pull_request:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: soloist-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  libraries:
+    name: Runs with the payload (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: The sandboxed payload
+        run: |
+          sudo apt-get install -y zstd libatomic1
+          tools/payload.sh
+      - name: Every library is there
+        run: tools/check-soloist.sh
+      # As on the box: nothing but the payload in /, run through its loader.
+      - name: It starts
+        run: |
+          curl -fsS --retry 3 "https://soloist-builds.spotifycdn.com/soloist_release_${{ matrix.arch == 'aarch64' && 'arm64' || 'x86_64' }}.tar.gz" | tar -xz -C dist/payload-${{ matrix.arch }} soloist
+          sudo env -i LD_LIBRARY_PATH=/app/lib "$(command -v chroot)" dist/payload-${{ matrix.arch }} \
+            ${{ matrix.arch == 'aarch64' && '/lib/ld-linux-aarch64.so.1' || '/lib64/ld-linux-x86-64.so.2' }} --argv0 soloist /soloist --version

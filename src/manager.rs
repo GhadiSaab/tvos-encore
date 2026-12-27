@@ -320,13 +320,40 @@ impl Program {
     }
 }
 
+/// Why there is no new Soloist.
+#[derive(Debug)]
+enum DownloadError {
+    Failed(String),
+    /// It came whole, but doesn't start (a library it needs that the
+    /// payload lacks): not the network's fault.
+    DoesNotRun,
+}
+
+impl From<String> for DownloadError {
+    fn from(e: String) -> Self {
+        DownloadError::Failed(e)
+    }
+}
+
+impl std::fmt::Display for DownloadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            DownloadError::Failed(e) => f.write_str(e),
+            DownloadError::DoesNotRun => f.write_str("the new build doesn't run here"),
+        }
+    }
+}
+
 /// Soloist's version and build day, asked of the program itself, with the
 /// libraries it runs with (`lib_dir`): sandboxed, glibc is there and
 /// nowhere else, so without them it can't even load.
 fn version_of(exe: &Path, from_memory: bool, lib_dir: &Path) -> Option<(String, Option<i64>)> {
     let program = Program::new(exe, from_memory).map_err(|e| log::warn!("encore: Soloist in memory: {e}")).ok()?;
-    let out = program.command().arg("--version").env_clear().env("LD_LIBRARY_PATH", lib_dir).stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
+    let out = program.command().arg("--version").env_clear().env("LD_LIBRARY_PATH", lib_dir).stdin(Stdio::null()).output().ok()?;
     if !out.status.success() {
+        // "error while loading shared libraries: ..." and the like.
+        let why = String::from_utf8_lossy(&out.stderr);
+        log::warn!("encore: Soloist --version: {}: {}", out.status, why.lines().next().unwrap_or_default());
         return None;
     }
     parse_version(&String::from_utf8_lossy(&out.stdout))
@@ -609,14 +636,18 @@ impl Run {
             }
             Err(e) => {
                 log::warn!("encore: downloading Soloist: {e}");
-                return Err("Spotify's player couldn't be downloaded. Check the TV's connection to the internet.".into());
+                return Err(match e {
+                    DownloadError::DoesNotRun => "Spotify's new player doesn't run on this TV. Look for an update of Encore in the App Store.",
+                    DownloadError::Failed(_) => "Spotify's player couldn't be downloaded. Check the TV's connection to the internet.",
+                }
+                .into());
             }
         }
         Ok(exe)
     }
 
     /// Get the archive unless it hasn't changed; whether a new build is in.
-    fn download(&mut self, etag: Option<&str>, show: bool) -> Result<bool, String> {
+    fn download(&mut self, etag: Option<&str>, show: bool) -> Result<bool, DownloadError> {
         // A first look: has it changed?
         let fetched = self.http.get_cached(&self.config.url, &Vec::new(), ARCHIVE_LIMIT, etag).map_err(|e| e.to_string())?;
         let (bytes, etag) = match fetched {
@@ -633,7 +664,7 @@ impl Run {
         let staged = self.paths.staging.join("soloist");
         if version_of(&staged, self.config.from_memory, &self.config.lib_dir).is_none() {
             let _ = std::fs::remove_dir_all(&self.paths.staging);
-            return Err("the new build doesn't run here".into());
+            return Err(DownloadError::DoesNotRun);
         }
         swap_in(&self.paths).map_err(|e| e.to_string())?;
         if let Some(e) = etag {
