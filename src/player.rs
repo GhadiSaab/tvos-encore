@@ -33,6 +33,9 @@ pub struct Player {
     /// An episode Soloist was asked to play, and where it should be once
     /// it plays.
     pub seek_to: Option<(String, u64)>,
+    /// When music was last asked for on the remote, on Encore's clock:
+    /// Now Playing waits for it.
+    asked: Option<f64>,
 }
 
 impl Player {
@@ -47,7 +50,21 @@ impl Player {
             device_name,
             warned: false,
             seek_to: None,
+            asked: None,
         }
+    }
+
+    /// Whether Now Playing has something to show at `now`: a song here, or
+    /// one asked for a moment ago. Between the two Soloist tells the rest
+    /// piece by piece: that the TV is the one playing, what's next, the song.
+    fn shows(&self, now: f64) -> bool {
+        self.playback.has_track() || (self.playback.logged_in && self.asked.is_some_and(|at| waits(at, now)))
+    }
+
+    /// Whether music asked for had its time by `now` and doesn't play here:
+    /// said once.
+    fn never_came(&mut self, now: f64) -> bool {
+        self.asked.take_if(|at| !waits(*at, now)).is_some() && !self.playback.has_track()
     }
 
     pub fn ask(&self, a: Ask) {
@@ -86,6 +103,11 @@ impl Player {
     pub fn play_pause(&self) {
         self.send(if self.playback.playing() { Command::Pause } else { Command::Play });
     }
+}
+
+/// Whether music asked for `at` may still come at `now`, both in ms.
+fn waits(at: f64, now: f64) -> bool {
+    (0.0..trace::STALLED.as_millis() as f64).contains(&(now - at))
 }
 
 /// Matte supplies the display name at launch. Its hostname loses spaces,
@@ -317,13 +339,18 @@ impl Encore {
                 if !had_track && self.player.playback.has_track() && self.nav.pages.is_empty() && self.nav.on_bar && !self.account.setup {
                     self.open(Page::now_playing());
                 }
-                if !self.player.playback.has_track() {
-                    self.nav.pages.retain(|p| !matches!(p, Page::NowPlaying { .. } | Page::Queue { .. }));
-                }
+                self.leave_now_playing();
             }
             News::Disconnected(why) => trace::warn(format_args!("Soloist's WebSocket: {why}")),
         }
         self.open_pending_link();
+    }
+
+    /// Close Now Playing and Up Next once nothing plays here.
+    fn leave_now_playing(&mut self) {
+        if !self.player.shows(self.now()) {
+            self.nav.pages.retain(|p| !matches!(p, Page::NowPlaying { .. } | Page::Queue { .. }));
+        }
     }
 
     /// Whether Soloist went from one song to another, or from not playing
@@ -339,10 +366,15 @@ impl Encore {
         }
     }
 
-    /// Once a second: say what should play and doesn't, with the end of
-    /// Soloist's own log, which may say why.
+    /// Once a second: say what should play and doesn't: to the viewer, and
+    /// in the log with the end of Soloist's own, which may say why.
     pub fn watch_playback(&mut self) {
         self.next_stream();
+        if self.player.never_came(self.now()) {
+            self.leave_now_playing();
+            self.app.flash("The music didn't start on this TV. Try again", Tone::Warning);
+            self.draw();
+        }
         if !trace::check() {
             return;
         }
@@ -435,6 +467,8 @@ impl Encore {
             if !e.player.playback.active {
                 e.player.send(Command::Activate);
             }
+            // Asked again, now: Spotify may have taken long to refuse.
+            e.player.asked = Some(e.now());
             // Soloist starts it from the top: seek once it's playing.
             e.player.seek_to = (at_ms > 0).then(|| (fallback.clone(), at_ms));
             e.player.send(Command::PlayUri(fallback));
@@ -460,6 +494,7 @@ impl Encore {
                 },
             );
         }
+        self.player.asked = Some(self.now());
         self.open(Page::now_playing());
     }
 
@@ -542,6 +577,30 @@ mod tests {
     fn spotify_shows_the_matte_name_with_accents_and_spaces() {
         assert_eq!(system_name(Some("Télé du salon"), Some("tele-du-salon")), "Télé du salon");
         assert_eq!(system_name(Some("Bedroom TV"), None), "Bedroom TV");
+    }
+
+    #[test]
+    fn now_playing_waits_for_the_music_and_not_for_ever() {
+        let event = |p: &mut Player, json: &str| p.playback.apply(Event::parse(json).unwrap());
+        let signed_in = r#"{"type":"auth_state","logged_in":true,"is_active":false,"device_name":"TV"}"#;
+        let mut p = Player::new("TV".into());
+        event(&mut p, signed_in);
+        assert!(!p.shows(1_000.0), "nothing asked for");
+        p.asked = Some(1_000.0);
+        assert!(p.shows(1_000.0) && p.shows(8_900.0));
+        assert!(!p.never_came(8_900.0), "it may still come");
+        assert!(!p.shows(9_000.0));
+        assert!(p.never_came(9_000.0) && !p.never_came(10_000.0), "said once");
+        // It came: it shows for as long as it's there.
+        p.asked = Some(20_000.0);
+        event(&mut p, r#"{"type":"device_changed","is_active":true,"device_name":"TV"}"#);
+        event(&mut p, r#"{"type":"track_changed","item":{"uri":"spotify:track:1"}}"#);
+        event(&mut p, r#"{"type":"playback_changed","status":"playing"}"#);
+        assert!(!p.never_came(60_000.0) && p.shows(60_000.0));
+        // Signed out: nothing will come.
+        p.asked = Some(60_000.0);
+        event(&mut p, r#"{"type":"auth_state","logged_in":false,"is_active":false,"device_name":"TV"}"#);
+        assert!(!p.shows(60_000.0));
     }
 
     #[test]
