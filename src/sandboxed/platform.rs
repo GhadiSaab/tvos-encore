@@ -103,7 +103,9 @@ impl WindowAdapter for Stage {
 
 impl Stage {
     fn select(self: &Rc<Self>, accelerated: bool) {
+        use slint::Global;
         self.accelerated.set(accelerated);
+        crate::with(|e| crate::Ui::get(&e.ui).set_gpu(accelerated));
         self.renderer().set_window_adapter(&(self.clone() as Rc<dyn WindowAdapter>));
         self.request_redraw();
     }
@@ -170,12 +172,17 @@ impl Platform for TvPlatform {
 
     fn run_event_loop(&self) -> Result<(), PlatformError> {
         let app = self.app;
+        let mut visible = true;
         // The stage's size comes first; what comes before it (the link to
         // open) is the app's.
         let (w, h) = loop {
             match app.next_event() {
                 Some(Event::Resize(w, h)) => break (w, h),
                 Some(Event::Closed | Event::Stop) | None => return Ok(()),
+                Some(Event::Visible(v)) => {
+                    visible = v;
+                    deliver(Event::Visible(v));
+                }
                 Some(e) => deliver(e),
             }
         };
@@ -214,7 +221,7 @@ impl Platform for TvPlatform {
             if QUIT.load(Ordering::Acquire) {
                 return Ok(());
             }
-            if frame_due && gpu.as_ref().map_or(free, Gpu::available) && self.window.dirty.take() {
+            if visible && frame_due && gpu.as_ref().map_or(free, Gpu::available) && self.window.dirty.take() {
                 #[cfg(feature = "profile-sandbox")]
                 let begin = Instant::now();
                 #[cfg(feature = "profile-sandbox")]
@@ -246,7 +253,7 @@ impl Platform for TvPlatform {
                     ready = true;
                 }
             }
-            let wait = if self.window.window().has_active_animations() {
+            let wait = if visible && frame_due && self.window.window().has_active_animations() {
                 Duration::from_millis(16)
             } else {
                 slint::platform::duration_until_next_timer_update().unwrap_or(Duration::from_secs(1)).min(Duration::from_secs(1))
@@ -267,6 +274,13 @@ impl Platform for TvPlatform {
                     }
                     Event::Frame => frame_due = true,
                     Event::Wake => {}
+                    Event::Visible(v) => {
+                        visible = v;
+                        deliver(Event::Visible(v));
+                        if v {
+                            self.window.request_redraw();
+                        }
+                    }
                     // The surface keeps its size: the shell scales it.
                     Event::Resize(..) => {}
                     Event::Closed => return Ok(()),
@@ -275,6 +289,9 @@ impl Platform for TvPlatform {
                         return Ok(());
                     }
                     e => {
+                        // Animation start times must reflect this key, not
+                        // the last wake-up before an idle stretch.
+                        slint::platform::update_timers_and_animations();
                         #[cfg(feature = "profile-sandbox")]
                         let action = Instant::now();
                         deliver(e);

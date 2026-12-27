@@ -17,7 +17,9 @@ export component BrowseScreen inherits Rectangle {
         property <length> top: Layout.rows-top - BrowseView.scroll;
         animate top { duration: Theme.row-scroll; easing: Theme.ease; }
         for row[r] in BrowseView.rows: Rectangle {
-            visible: BrowseView.scroll == 0 || r >= BrowseView.row-focus;
+            // Cull using animated positions, with room for the shadow.
+            visible: (BrowseView.scroll == 0 || r >= BrowseView.row-focus)
+                && self.y < root.height + 96px && self.y + self.height > -96px;
             x: 0;
             y: parent.top + row.y;
             width: root.width;
@@ -36,6 +38,7 @@ export component BrowseScreen inherits Rectangle {
                 property <length> shift: 0px - BrowseView.firsts[r] * 340px;
                 animate shift { duration: Theme.row-scroll; easing: Theme.ease; }
                 for card[c] in row.cards: Tile {
+                    visible: self.x < root.width + 96px && self.x + self.width > -96px;
                     x: 96px + (row.first + c) * 340px + parent.shift;
                     y: 70px;
                     card: card;

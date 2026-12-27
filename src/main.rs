@@ -76,6 +76,7 @@ pub struct Encore {
     web: Pool,
     /// Covers, fetched and decoded.
     fetch: Pool,
+    cover_update: slint::Timer,
     /// On screen (not covered by the keyboard or the player): covers,
     /// the clock and fetching ahead wait while it isn't.
     pub visible: bool,
@@ -154,7 +155,8 @@ fn main() {
         account: Account::new(session, client_id, setup),
         music: Music { catalog: kept.unwrap_or_default(), episodes, ..Music::new(recent, history) },
         nav: Nav::new(),
-        images: Images::default(),
+        images: Images::new(matte_app::headless() && !app.sandboxed()),
+        cover_update: slint::Timer::default(),
         rows: RefCell::new(None),
         home: home::Home::default(),
         dwell: slint::Timer::default(),
@@ -360,14 +362,23 @@ impl Encore {
 
     /// Fetch the covers asked for since the last time, nearest first.
     pub fn fetch_pictures(&mut self) {
-        if matte_app::headless() || !self.visible {
+        if !self.visible || (!self.app.sandboxed() && matte_app::headless()) {
             return;
         }
         for (url, size) in self.images.start() {
             let cache = self.app.cache_storage().clone();
             self.fetch.run(move || {
                 let r = images::fetch(&url, size, &cache);
-                post(move |e| e.images.finished((url, size), r));
+                // Several workers can finish in the same frame. Apply the
+                // batch before rebuilding any of the screen's models.
+                let _ = slint::invoke_from_event_loop(move || {
+                    with(|e| {
+                        e.images.finished((url, size), r);
+                        if e.visible && !e.cover_update.running() {
+                            e.cover_update.start(slint::TimerMode::SingleShot, std::time::Duration::from_millis(4), || with(|e| e.draw()));
+                        }
+                    })
+                });
             });
         }
     }
