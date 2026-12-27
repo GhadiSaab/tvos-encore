@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [0.8.4] - 2026-12-27
+
+- Draw sandbox frames with FemtoVG and fall back to shared memory.
+- Pace focus animations and batch cover updates within a decoded image budget.
+
 ## [0.8.3] - 2026-12-27
 
 - Spotify's player starts on ARM again.

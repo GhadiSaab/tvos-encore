@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "id": "dev.ghadisaab.encore",
-  "version": "0.8.3",
+  "version": "0.8.4",
   "name": "Encore",
   "entrypoint": ["/app/bin/tvos-encore"],
   "env": { "RUST_LOG": "info" },
