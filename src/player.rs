@@ -444,8 +444,9 @@ impl Encore {
             soloist(self);
         } else {
             let name = self.player.device_name.clone();
+            let data = self.app.data_dir().to_path_buf();
             self.web(
-                move |api| api.play_on(&name, &play, at_ms),
+                move |api| api.play_on(&name, manager::device_id(&data).as_deref(), &play, at_ms),
                 move |e, r| match r {
                     Ok(()) => {
                         trace::web_api();

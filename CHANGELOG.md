@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Music started on the TV plays there, not on another TV with the same name.
+
 ## [0.8.4] - 2026-12-27
 
 - Draw sandbox frames with FemtoVG and fall back to shared memory.

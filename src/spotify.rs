@@ -477,18 +477,26 @@ impl Api {
         Ok(r.tracks.items.into_iter().flatten().filter(|t| t.artists.iter().any(|a| a.uri == uri)).map(RawTrack::into_item).collect())
     }
 
-    /// Start music on the TV's Soloist (found by its name among the
-    /// viewer's devices) in its context, from `offset`. Err when the TV
-    /// isn't one of this account's devices: then the caller plays the
-    /// URI alone through Soloist.
-    pub fn play_on(&self, device_name: &str, play: &Play, at_ms: u64) -> Result<()> {
-        let devices: Devices = self.get(&format!("{BASE}/me/player/devices"))?;
-        trace::info(format_args!("the account has {} devices to play on", devices.devices.len()));
-        let device = devices
-            .devices
-            .iter()
-            .find(|d| !d.id.is_empty() && d.name.eq_ignore_ascii_case(device_name))
-            .ok_or_else(|| Error::NotADevice(device_name.to_string()))?;
+    /// Start music on the TV's Soloist (found among the viewer's devices by
+    /// its own ID, `device_id`, or by its name) in its context, from
+    /// `offset`. Err when the TV isn't one of this account's devices, or
+    /// can't be told from another: then the caller plays the URI alone
+    /// through Soloist.
+    pub fn play_on(&self, device_name: &str, device_id: Option<&str>, play: &Play, at_ms: u64) -> Result<()> {
+        let Devices { devices } = self.get(&format!("{BASE}/me/player/devices"))?;
+        let device = this_tv(&devices, device_name, device_id);
+        trace::info(format_args!(
+            "the account has {} devices to play on, {} called “{device_name}”; this TV: {}",
+            devices.len(),
+            devices.iter().filter(|d| d.called(device_name)).count(),
+            match (device, device_id) {
+                (None, _) => "not found",
+                (Some(d), Some(id)) if d.id.eq_ignore_ascii_case(id) => "found by its ID",
+                (Some(_), Some(_)) => "found by its name, its ID isn't there",
+                (Some(_), None) => "found by its name, its ID isn't known",
+            }
+        ));
+        let device = device.ok_or_else(|| Error::NotADevice(device_name.to_string()))?;
         let body = match play {
             Play::Context { context_uri, offset_uri } if offset_uri.is_empty() => json!({"context_uri": context_uri}),
             Play::Context { context_uri, offset_uri } => json!({"context_uri": context_uri, "offset": {"uri": offset_uri}}),
@@ -1005,6 +1013,33 @@ struct Device {
     name: String,
 }
 
+impl Device {
+    fn called(&self, name: &str) -> bool {
+        !self.id.is_empty() && self.name.eq_ignore_ascii_case(name)
+    }
+}
+
+/// This TV among the account's devices. Its name alone doesn't tell: every
+/// Matte is called the same until it's renamed. So the one with Soloist's own
+/// ID, `id`. Without it there, the only one with the TV's name, unless its ID
+/// looks like Soloist's: then it's another TV's. None: music started
+/// on any of them could play in another room.
+fn this_tv<'a>(devices: &'a [Device], name: &str, id: Option<&str>) -> Option<&'a Device> {
+    if let Some(d) = id.and_then(|id| devices.iter().find(|d| d.id.eq_ignore_ascii_case(id))) {
+        return Some(d);
+    }
+    let mut called = devices.iter().filter(|d| d.called(name));
+    match (called.next(), called.next()) {
+        (Some(d), None) if !id.is_some_and(|id| alike(id, &d.id)) => Some(d),
+        _ => None,
+    }
+}
+
+/// Whether two IDs are written the same way: as long, dashes in the same places.
+fn alike(a: &str, b: &str) -> bool {
+    a.len() == b.len() && a.bytes().zip(b.bytes()).all(|(a, b)| (a == b'-') == (b == b'-'))
+}
+
 fn join_names<'a>(names: impl Iterator<Item = &'a str>) -> String {
     names.filter(|n| !n.is_empty()).collect::<Vec<_>>().join(", ")
 }
@@ -1012,6 +1047,32 @@ fn join_names<'a>(names: impl Iterator<Item = &'a str>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn music_starts_on_this_tv_and_not_on_another_of_the_same_name() {
+        const OURS: &str = "aaaaaaaa-1111-4222-8333-444444444444";
+        const OTHER: &str = "bbbbbbbb-1111-4222-8333-444444444444";
+        const CAST: &str = "0123456789abcdef0123456789abcdef";
+        let on = |devices: &[(&str, &str)], id: Option<&str>| {
+            let list: Vec<Value> = devices.iter().map(|(id, name)| json!({"id": id, "name": name})).collect();
+            let Devices { devices } = read(json!({ "devices": list }).to_string().as_bytes()).unwrap();
+            this_tv(&devices, "Living room TV", id).map(|d| d.id.clone())
+        };
+        let (ours, other, phone) = ((OURS, "Living room TV"), (OTHER, "Living room TV"), ("c0ffee", "Phone"));
+        // Two TVs of the same name: Soloist's own, wherever it is in the list.
+        assert_eq!(on(&[phone, other, ours], Some(OURS)).as_deref(), Some(OURS));
+        assert_eq!(on(&[ours, other, phone], Some(OURS)).as_deref(), Some(OURS));
+        // Renamed a moment ago: the ID is still the TV's.
+        assert_eq!(on(&[(OURS, "Kitchen"), other], Some(OURS)).as_deref(), Some(OURS));
+        // Only the other TV is there: not that one.
+        assert_eq!(on(&[phone, other], Some(OURS)), None);
+        // The ID isn't known: by the name if it says which, else none.
+        assert_eq!(on(&[phone, ours], None).as_deref(), Some(OURS));
+        assert_eq!(on(&[phone, other, ours], None), None);
+        // IDs written another way can't be compared: the name again.
+        assert_eq!(on(&[phone, (CAST, "living room tv")], Some(OURS)).as_deref(), Some(CAST));
+        assert_eq!(on(&[phone, ("", "Living room TV")], None), None, "one Spotify gives no ID can't be played on");
+    }
 
     #[test]
     fn an_artist_s_albums_are_asked_ten_at_a_time() {

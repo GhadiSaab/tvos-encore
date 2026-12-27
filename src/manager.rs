@@ -800,6 +800,21 @@ pub fn log_soloists_end(data: &Path) {
     }
 }
 
+/// The ID Soloist goes by among the account's devices: only its log tells,
+/// as it starts.
+pub fn device_id(data: &Path) -> Option<String> {
+    let mut start = Vec::new();
+    std::fs::File::open(Paths::new(data, data).log).ok()?.take(16 << 10).read_to_end(&mut start).ok()?;
+    String::from_utf8_lossy(&start).lines().find_map(id_in)
+}
+
+/// The ID in Soloist's line `ready, device_name=<name> device_id=<id>`.
+fn id_in(line: &str) -> Option<String> {
+    let (_, id) = line.split_once(": ready, ")?.1.rsplit_once(" device_id=")?;
+    let id = id.split_whitespace().next()?;
+    id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-').then(|| id.to_string())
+}
+
 fn without_key(text: &str, key: Option<&str>) -> String {
     match key {
         Some(key) => text.replace(key, "(the key)"),
@@ -815,6 +830,24 @@ mod tests {
     fn soloists_log_is_told_without_the_key() {
         assert_eq!(without_key("bad key abcdefgh1234!", Some("abcdefgh1234")), "bad key (the key)!");
         assert_eq!(without_key("no network", None), "no network");
+    }
+
+    #[test]
+    fn soloist_s_log_tells_its_id() {
+        let dir = std::env::temp_dir().join(format!("encore-device-id-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(device_id(&dir), None, "never started");
+        let log = |line: &str| {
+            let text = format!("2026-12-27 21:49:10.305: api: websocket server listening on 127.0.0.1:39777\n{line}\n2026-12-27 21:49:10.305: running\n");
+            std::fs::write(dir.join("soloist.log"), text).unwrap();
+            device_id(&dir)
+        };
+        let id = "aaaaaaaa-1111-4222-8333-444444444444";
+        assert_eq!(log(&format!("2026-12-27 21:49:10.305: ready, device_name=Living room TV device_id={id}")).as_deref(), Some(id));
+        assert_eq!(log(&format!("2026-12-27 21:49:10.305: ready, device_name=My device_id=1 device_id={id}")).as_deref(), Some(id));
+        assert_eq!(log("2026-12-27 21:49:10.305: ready, device_name=Living room TV"), None, "it no longer says");
+        assert_eq!(log("2026-12-27 21:49:10.305: ready, device_name=TV device_id="), None);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
