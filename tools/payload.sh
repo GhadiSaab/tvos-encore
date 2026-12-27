@@ -6,7 +6,9 @@
 #
 #   app/bin/tvos-encore          Encore, static
 #   app/lib/libpulse.so.0        the sound bridge, for Soloist only
-#   app/lib/libc.so.6 ...        Soloist's libraries: glibc's libc and libm,
+#   app/lib/libc.so.6 ...        Soloist's libraries: glibc's (libc, libm, and
+#                                libpthread, libdl, librt: empty since glibc
+#                                2.34, but the ARM build is linked with them),
 #                                libatomic, libgcc_s (Soloist needs glibc 2.38+)
 #   lib64/ld-linux-x86-64.so.2   Soloist's loader on x86_64
 #   lib/ld-linux-aarch64.so.1    Soloist's loader on aarch64
@@ -14,10 +16,11 @@
 # appd adds /etc/resolv.conf (the box's DNS) and refuses a payload with
 # one. Soloist itself is not in it: Encore downloads it from Spotify on the
 # TV and runs it from memory (every folder it may write is noexec).
+# tools/check-soloist.sh checks that today's finds its libraries here.
 #
 # Usage: tools/payload.sh [libs]
-#   [libs]  folders, ':'-separated, with the loader, libc.so.6, libm.so.6,
-#           libatomic.so.1, libgcc_s.so.1; the first that has a file wins.
+#   [libs]  folders, ':'-separated, with the loader and the libraries above;
+#           the first that has a file wins.
 #           Default: Ubuntu 24.04's, /lib/<arch>-linux-gnu:/lib64 (x86_64)
 #           or /lib/<arch>-linux-gnu:/lib (aarch64). A Matte image's
 #           output/<board>/target/lib:.../target/lib64 works.
@@ -60,7 +63,7 @@ rm -rf "$stage" && mkdir -p "$stage"
 chmod 0755 "$stage"
 install -D -m 0755 "$encore" "$stage/app/bin/tvos-encore"
 install -D -m 0755 "$bridge" "$stage/app/lib/libpulse.so.0"
-for lib in libc.so.6 libm.so.6 libatomic.so.1 libgcc_s.so.1; do
+for lib in libc.so.6 libm.so.6 libpthread.so.0 libdl.so.2 librt.so.1 libatomic.so.1 libgcc_s.so.1; do
     install -D -m 0755 "$(readlink -f "$(find_lib $lib)")" "$stage/app/lib/$lib"
 done
 install -D -m 0755 "$(readlink -f "$(find_lib $loader)")" "$stage/$loader_dir/$loader"
