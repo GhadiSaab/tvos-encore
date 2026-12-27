@@ -21,6 +21,8 @@ members = [".", "pulse-bridge"]
 # src/sandboxed/platform.rs.
 matte-app = { git = "https://github.com/RichardDorian/Matte", rev = "a2e435e9c1ed4179dd6e5839deca902ac0e0148f" }
 matte-http = { git = "https://github.com/RichardDorian/Matte", rev = "a2e435e9c1ed4179dd6e5839deca902ac0e0148f" }
+matte-api = { git = "https://github.com/RichardDorian/Matte", rev = "a2e435e9c1ed4179dd6e5839deca902ac0e0148f" }
+matte-gl = { git = "https://github.com/RichardDorian/Matte", rev = "a2e435e9c1ed4179dd6e5839deca902ac0e0148f" }
 matte-sdk = { git = "https://github.com/RichardDorian/Matte", rev = "a2e435e9c1ed4179dd6e5839deca902ac0e0148f" }
 # Encore's values on /data and /cache when sandboxed: the store matte-app
 # keeps them in when it isn't.
@@ -67,3 +69,6 @@ lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = "symbols"
+
+[features]
+profile-sandbox = []

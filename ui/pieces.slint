@@ -6,6 +6,18 @@ import { Theme, Icons } from "@matte/theme.slint";
 import { Icon } from "@matte/components.slint";
 import { Card, Ui } from "types.slint";
 
+// Keep the shadow's source shape stable while the cover animates.
+// FemtoVG can then reuse its blur across tiles with the same shape.
+component TileShadow inherits Rectangle {
+    in property <bool> focused;
+    in property <bool> round;
+    border-radius: root.round ? self.width / 2 : 12px;
+    background: black;
+    drop-shadow-offset-y: root.focused ? 22px : 6px;
+    drop-shadow-blur: root.focused ? 48px : 14px;
+    drop-shadow-color: root.focused ? #000000B0 : #00000060;
+}
+
 // Music's picture: a cover, or its colour and initials. Focused, it grows
 // and lifts; the picture is made the grown size, so focusing shows more
 // of it rather than scaling it (the renderer scales by picking pixels).
@@ -18,6 +30,14 @@ export component Art {
     animate grow { duration: Theme.focus-move; easing: Theme.ease; }
     width: root.size;
     height: root.size;
+    if Ui.gpu: Rectangle {
+        width: root.focused ? root.size * root.grow-factor : root.size;
+        height: self.width;
+        x: (root.size - self.width) / 2;
+        y: self.x;
+        transform-scale: (root.size + root.grow) / self.width;
+        TileShadow { focused: root.focused; round: root.card.kind == 1; }
+    }
     Rectangle {
         x: -root.grow / 2;
         y: -root.grow / 2;
@@ -27,7 +47,7 @@ export component Art {
         background: root.card.color;
         drop-shadow-offset-y: root.focused ? 22px : 6px;
         drop-shadow-blur: root.focused ? 48px : 14px;
-        drop-shadow-color: root.focused ? #000000B0 : #00000060;
+        drop-shadow-color: Ui.gpu ? transparent : root.focused ? #000000B0 : #00000060;
         clip: true;
         if root.card.has-picture: Image {
             x: (parent.width - self.width) / 2;

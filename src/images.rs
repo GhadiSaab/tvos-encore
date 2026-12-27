@@ -7,7 +7,7 @@
 //! `demo:` URLs are drawn here instead, for the headless screenshots.
 
 use matte_app::CacheStorage;
-use slint::{Rgb8Pixel, SharedPixelBuffer};
+use slint::{Rgb8Pixel, Rgba8Pixel, SharedPixelBuffer};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
@@ -33,7 +33,7 @@ impl Size {
 
 /// What a fetch makes, off the UI thread (`slint::Image` isn't `Send`).
 pub struct Decoded {
-    pixels: SharedPixelBuffer<Rgb8Pixel>,
+    pixels: SharedPixelBuffer<Rgba8Pixel>,
     backdrop: Option<SharedPixelBuffer<Rgb8Pixel>>,
     tint: [u8; 3],
 }
@@ -49,7 +49,14 @@ type Key = (String, Size);
 
 /// At most this many fetches at once.
 pub const RUNNING: usize = 4;
-/// Pictures kept: about 50 MB of tiles at worst.
+/// Limit both metadata and decoded pixels. A large cover with its
+/// backdrop costs more than five tiles, before any GPU copies.
+const PIXEL_BUDGET: usize = 48 * 1024 * 1024;
+fn bytes(size: Size) -> usize {
+    let edge = size.px() as usize;
+    4 * edge * edge + if size == Size::Art { 3 * 640 * 360 } else { 0 }
+}
+
 const KEEP: usize = 150;
 /// How long a picture that failed is left alone before it's asked for
 /// again: the network may be back.
@@ -58,6 +65,8 @@ pub const RETRY: Duration = Duration::from_secs(30);
 #[derive(Default)]
 pub struct Images {
     done: HashMap<Key, Picture>,
+    decoded_bytes: usize,
+    synchronous_demo: bool,
     order: VecDeque<Key>,
     waiting: VecDeque<Key>,
     asked: HashSet<Key>,
@@ -68,12 +77,16 @@ pub struct Images {
 }
 
 impl Images {
+    pub fn new(synchronous_demo: bool) -> Self {
+        Self { synchronous_demo, ..Self::default() }
+    }
+
     pub fn get(&self, url: &str, size: Size) -> Option<&Picture> {
         self.done.get(&(url.to_string(), size))
     }
 
     /// The picture if there is one; asked for if not. `demo:` pictures
-    /// are drawn at once.
+    /// are synchronous only for scripted screenshots.
     pub fn want(&mut self, url: &str, size: Size) -> Option<Picture> {
         if url.is_empty() || self.failed.get(url).is_some_and(|at| at.elapsed() < RETRY) {
             return None;
@@ -83,7 +96,7 @@ impl Images {
             return Some(p.clone());
         }
         self.wanted.insert(key.clone());
-        if url.starts_with("demo:") {
+        if self.synchronous_demo && url.starts_with("demo:") {
             self.finished(key.clone(), Ok(demo(url, size)));
             return self.done.get(&key).cloned();
         }
@@ -121,15 +134,18 @@ impl Images {
         match result {
             Ok(d) => {
                 let picture = Picture {
-                    image: slint::Image::from_rgb8(d.pixels),
+                    image: slint::Image::from_rgba8_premultiplied(d.pixels),
                     backdrop: d.backdrop.map(slint::Image::from_rgb8),
                     tint: slint::Color::from_rgb_u8(d.tint[0], d.tint[1], d.tint[2]),
                 };
-                self.order.push_back(key.clone());
-                self.done.insert(key, picture);
-                while self.done.len() > KEEP {
+                if self.done.insert(key.clone(), picture).is_none() {
+                    self.decoded_bytes += bytes(key.1);
+                    self.order.push_back(key);
+                }
+                while self.done.len() > KEEP || self.decoded_bytes > PIXEL_BUDGET {
                     let Some(old) = self.order.pop_front() else { break };
                     self.done.remove(&old);
+                    self.decoded_bytes -= bytes(old.1);
                 }
             }
             Err(err) => {
@@ -140,13 +156,16 @@ impl Images {
     }
 
     pub fn clear(&mut self) {
-        *self = Images::default();
+        *self = Images::new(self.synchronous_demo);
     }
 }
 
 /// Fetch (from the cache if it was fetched before) and decode, on a
 /// worker thread.
 pub fn fetch(url: &str, size: Size, cache: &CacheStorage) -> Result<Decoded, String> {
+    if url.starts_with("demo:") {
+        return Ok(demo(url, size));
+    }
     let bytes = cover_bytes(url, cache)?;
     let img = match image::load_from_memory(&bytes) {
         Ok(img) => img.to_rgb8(),
@@ -206,7 +225,13 @@ fn decode(img: image::RgbImage, size: Size) -> Decoded {
         }
         SharedPixelBuffer::clone_from_slice(b.as_raw(), b.width(), b.height())
     });
-    Decoded { pixels: SharedPixelBuffer::clone_from_slice(square.as_raw(), px, px), backdrop, tint }
+    // Give Mesa native four-byte texels. Expand the opaque RGB cover on
+    // the decoder thread instead of repacking it during the first upload.
+    let mut pixels = SharedPixelBuffer::<Rgba8Pixel>::new(px, px);
+    for (out, pixel) in pixels.make_mut_slice().iter_mut().zip(square.pixels()) {
+        *out = Rgba8Pixel::new(pixel[0], pixel[1], pixel[2], 255);
+    }
+    Decoded { pixels, backdrop, tint }
 }
 
 /// A made-up cover for the demo: two colours from the name, a soft
@@ -244,6 +269,32 @@ pub fn demo(url: &str, size: Size) -> Decoded {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn large_covers_are_evicted_by_bytes_before_the_count_limit() {
+        let mut images = Images::default();
+        let pixels = SharedPixelBuffer::new(640, 640);
+        let backdrop = SharedPixelBuffer::new(640, 360);
+        let count = PIXEL_BUDGET / bytes(Size::Art);
+        for i in 0..=count {
+            let d = Decoded { pixels: pixels.clone(), backdrop: Some(backdrop.clone()), tint: [0; 3] };
+            images.finished((i.to_string(), Size::Art), Ok(d));
+        }
+        assert_eq!(images.done.len(), count);
+        assert!(images.get("0", Size::Art).is_none());
+        assert_eq!(images.decoded_bytes, count * bytes(Size::Art));
+        images.clear();
+        assert_eq!(images.decoded_bytes, 0);
+    }
+
+    #[test]
+    fn sandbox_demo_covers_use_the_worker_queue() {
+        let mut images = Images::default();
+        for _ in 0..2 {
+            assert!(images.want("demo:album", Size::Tile).is_none());
+        }
+        assert_eq!(images.start(), [("demo:album".into(), Size::Tile)]);
+    }
 
     #[test]
     fn a_cover_that_failed_is_asked_for_again_later() {

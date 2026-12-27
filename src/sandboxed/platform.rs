@@ -1,23 +1,12 @@
-//! Slint on matte-sdk: the platform Encore's UI runs on when sandboxed
-//! (`system.rs` installs it). Matte's `examples/hello-sandboxed/src/platform.rs`,
-//! as it says to: copied, not changed but for these lines.
-//!
-//! - Slint's software renderer draws into the surface's buffer 0, at the
-//!   stage's size (1920x1080 times the screen's scale, the first `Resize`).
-//!   One buffer is enough: the shell copies a frame when it is committed
-//!   and gives the buffer back at once (`Released`), so Slint's partial
-//!   redraws (`ReusedBuffer`) stay correct, and only the damage is sent.
-//! - A frame is drawn only after the shell's `Frame` event: the display's
-//!   pace (decision 0039).
-//! - `slint::invoke_from_event_loop` works: jobs from other threads wake
-//!   the loop with the SDK's `Waker`.
-//! - Everything else the system says goes to the handler of [`on_event`],
-//!   on the UI thread.
-
+//! Frame-paced Slint on Matte. The GPU and software paths share a
+//! window so a driver failure preserves focus and all the live models.
+use super::gpu::Gpu;
 use matte_sdk::{App, Event, Rect};
-use slint::platform::software_renderer::{MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType};
+use slint::platform::software_renderer::{PremultipliedRgbaColor, RepaintBufferType, SoftwareRenderer};
+use slint::platform::{femtovg_renderer::FemtoVGRenderer, Renderer};
 use slint::platform::{EventLoopProxy, Platform, WindowAdapter, WindowEvent};
 use slint::{EventLoopError, PhysicalSize, PlatformError};
+use std::cell::OnceCell;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -32,15 +21,9 @@ type Job = Box<dyn FnOnce() + Send>;
 
 static QUIT: AtomicBool = AtomicBool::new(false);
 
+type Handler = Box<dyn FnMut(Event)>;
 thread_local! {
-    static APP: Cell<Option<&'static App>> = const { Cell::new(None) };
-    static HANDLER: RefCell<Option<Box<dyn FnMut(Event)>>> = const { RefCell::new(None) };
-}
-
-/// The app's connection to the system (after [`install`]), on the UI
-/// thread: for closures given to `slint::invoke_from_event_loop`.
-pub fn app() -> &'static App {
-    APP.with(|a| a.get()).expect("platform::install first")
+    static HANDLER: RefCell<Option<Handler>> = const { RefCell::new(None) };
 }
 
 /// What the app hears: `Open`, `Action`, `Text`, `Visible`, `Stop`, ...
@@ -85,8 +68,70 @@ impl EventLoopProxy for Proxy {
     }
 }
 
+struct Stage {
+    window: slint::Window,
+    size: Cell<PhysicalSize>,
+    dirty: Cell<bool>,
+    software: SoftwareRenderer,
+    gpu: OnceCell<FemtoVGRenderer>,
+    accelerated: Cell<bool>,
+}
+
+impl WindowAdapter for Stage {
+    fn window(&self) -> &slint::Window {
+        &self.window
+    }
+    fn size(&self) -> PhysicalSize {
+        self.size.get()
+    }
+    fn set_size(&self, size: slint::WindowSize) {
+        let scale = self.window.scale_factor();
+        self.size.set(size.to_physical(scale));
+        self.window.dispatch_event(WindowEvent::Resized { size: size.to_logical(scale) });
+    }
+    fn request_redraw(&self) {
+        self.dirty.set(true);
+    }
+    fn renderer(&self) -> &dyn Renderer {
+        if self.accelerated.get() {
+            self.gpu.get().unwrap()
+        } else {
+            &self.software
+        }
+    }
+}
+
+impl Stage {
+    fn select(self: &Rc<Self>, accelerated: bool) {
+        use slint::Global;
+        self.accelerated.set(accelerated);
+        crate::with(|e| crate::Ui::get(&e.ui).set_gpu(accelerated));
+        self.renderer().set_window_adapter(&(self.clone() as Rc<dyn WindowAdapter>));
+        self.request_redraw();
+    }
+
+    fn draw_cpu(&self, surface: &mut matte_sdk::Surface<'_>) -> Result<bool, PlatformError> {
+        let width = surface.width as usize;
+        let bytes = surface.buffer_mut(0);
+        // The SDK maps exactly width * height premultiplied RGBA pixels.
+        let pixels = unsafe { std::slice::from_raw_parts_mut(bytes.as_mut_ptr().cast::<PremultipliedRgbaColor>(), bytes.len() / 4) };
+        let damage: Vec<_> = self
+            .software
+            .render(pixels, width)
+            .iter()
+            .map(|(p, s)| Rect { x: p.x.max(0).into(), y: p.y.max(0).into(), w: s.width.into(), h: s.height.into() })
+            .filter(|r| r.w > 0 && r.h > 0)
+            .collect();
+        if damage.is_empty() {
+            return Ok(false);
+        }
+        surface.commit(0, &damage).map_err(|e| PlatformError::Other(e.to_string()))?;
+        Ok(true)
+    }
+}
+
 struct TvPlatform {
-    window: Rc<MinimalSoftwareWindow>,
+    window: Rc<Stage>,
     app: &'static App,
     jobs: Arc<Mutex<Vec<Job>>>,
     start: Instant,
@@ -96,9 +141,15 @@ struct TvPlatform {
 /// component is made; `app` lives as long as the process
 /// (`Box::leak(Box::new(App::connect()?))`).
 pub fn install(app: &'static App) {
-    APP.with(|a| a.set(Some(app)));
     slint::platform::set_platform(Box::new(TvPlatform {
-        window: MinimalSoftwareWindow::new(RepaintBufferType::ReusedBuffer),
+        window: Rc::new_cyclic(|weak: &std::rc::Weak<Stage>| Stage {
+            window: slint::Window::new(weak.clone() as std::rc::Weak<dyn WindowAdapter>),
+            size: Cell::default(),
+            dirty: Cell::new(true),
+            software: SoftwareRenderer::new_with_repaint_buffer_type(RepaintBufferType::ReusedBuffer),
+            gpu: OnceCell::new(),
+            accelerated: Cell::new(false),
+        }),
         app,
         jobs: Arc::default(),
         start: Instant::now(),
@@ -121,23 +172,48 @@ impl Platform for TvPlatform {
 
     fn run_event_loop(&self) -> Result<(), PlatformError> {
         let app = self.app;
+        let mut visible = true;
         // The stage's size comes first; what comes before it (the link to
         // open) is the app's.
         let (w, h) = loop {
             match app.next_event() {
                 Some(Event::Resize(w, h)) => break (w, h),
                 Some(Event::Closed | Event::Stop) | None => return Ok(()),
+                Some(Event::Visible(v)) => {
+                    visible = v;
+                    deliver(Event::Visible(v));
+                }
                 Some(e) => deliver(e),
             }
         };
-        let mut surface = app.create_surface(w, h).map_err(|e| PlatformError::Other(format!("no surface: {e}")))?;
-        self.window.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: w as f32 / STAGE.0 as f32 });
-        self.window.set_size(PhysicalSize::new(w, h));
+        let mut gpu = match app.render_node() {
+            Ok(Some(node)) => match Gpu::new(&node, w, h) {
+                Ok((renderer, gpu)) => {
+                    let _ = self.window.gpu.set(renderer);
+                    self.window.select(true);
+                    Some(gpu)
+                }
+                Err(e) => {
+                    log::warn!("GPU unavailable: {e}");
+                    None
+                }
+            },
+            Ok(None) => None,
+            Err(e) => {
+                log::warn!("no render node: {e}");
+                None
+            }
+        };
+        let mut surface = None;
+        self.window.window.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: w as f32 / STAGE.0 as f32 });
+        self.window.set_size(PhysicalSize::new(w, h).into());
         self.window.request_redraw();
 
         let (mut free, mut frame_due, mut ready) = (true, true, false);
         loop {
             slint::platform::update_timers_and_animations();
+            #[cfg(feature = "profile-sandbox")]
+            let work = Instant::now();
             let jobs = std::mem::take(&mut *self.jobs.lock().unwrap());
             for job in jobs {
                 job();
@@ -145,33 +221,39 @@ impl Platform for TvPlatform {
             if QUIT.load(Ordering::Acquire) {
                 return Ok(());
             }
-            if free && frame_due {
-                let mut damage = Vec::new();
-                let bytes = surface.buffer_mut(0);
-                // The buffer is R, G, B, A bytes, premultiplied: what
-                // PremultipliedRgbaColor is.
-                let pixels = unsafe { std::slice::from_raw_parts_mut(bytes.as_mut_ptr().cast::<PremultipliedRgbaColor>(), bytes.len() / 4) };
-                self.window.draw_if_needed(|r| {
-                    let region = r.render(&mut pixels[..(w * h) as usize], w as usize);
-                    damage = region
-                        .iter()
-                        .map(|(p, s)| Rect { x: p.x.max(0) as i64, y: p.y.max(0) as i64, w: s.width as i64, h: s.height as i64 })
-                        .filter(|r| r.w > 0 && r.h > 0)
-                        .collect();
-                });
-                if !damage.is_empty() {
-                    if let Err(e) = surface.commit(0, &damage) {
-                        eprintln!("commit: {e}");
+            if visible && frame_due && gpu.as_ref().map_or(free, Gpu::available) && self.window.dirty.take() {
+                #[cfg(feature = "profile-sandbox")]
+                let begin = Instant::now();
+                #[cfg(feature = "profile-sandbox")]
+                let jobs_us = work.elapsed().as_micros();
+                if let Some(output) = &mut gpu {
+                    let result = self.window.gpu.get().unwrap().render().map_err(|e| e.to_string()).and_then(|_| output.submit().map_err(|e| e.to_string()));
+                    if let Err(e) = result {
+                        log::warn!("GPU frame failed, switching to software: {e}");
+                        gpu = None;
+                        self.window.select(false);
+                        continue;
                     }
-                    (free, frame_due) = (false, false);
-                    if !ready {
-                        // An update that never says so is rolled back.
-                        let _ = app.ready();
-                        ready = true;
+                } else {
+                    if surface.is_none() {
+                        log::info!("encore: drawing with software");
+                        surface = Some(app.create_surface(w, h).map_err(|e| PlatformError::Other(format!("no surface: {e}")))?);
                     }
+                    if !self.window.draw_cpu(surface.as_mut().unwrap())? {
+                        continue;
+                    }
+                    free = false;
+                }
+                frame_due = false;
+                #[cfg(feature = "profile-sandbox")]
+                eprintln!("frame_us {} jobs_us {jobs_us} at_ms {}", begin.elapsed().as_micros(), self.start.elapsed().as_millis());
+                if !ready {
+                    // An update that never says so is rolled back.
+                    let _ = app.ready();
+                    ready = true;
                 }
             }
-            let wait = if self.window.window().has_active_animations() {
+            let wait = if visible && frame_due && self.window.window().has_active_animations() {
                 Duration::from_millis(16)
             } else {
                 slint::platform::duration_until_next_timer_update().unwrap_or(Duration::from_secs(1)).min(Duration::from_secs(1))
@@ -183,10 +265,22 @@ impl Platform for TvPlatform {
             };
             while let Some(e) = next {
                 match e {
-                    Event::Released(0) => free = true,
-                    Event::Released(_) => {}
+                    Event::Released(i) => {
+                        if let Some(output) = &mut gpu {
+                            output.release(i);
+                        } else if i == 0 {
+                            free = true;
+                        }
+                    }
                     Event::Frame => frame_due = true,
                     Event::Wake => {}
+                    Event::Visible(v) => {
+                        visible = v;
+                        deliver(Event::Visible(v));
+                        if v {
+                            self.window.request_redraw();
+                        }
+                    }
                     // The surface keeps its size: the shell scales it.
                     Event::Resize(..) => {}
                     Event::Closed => return Ok(()),
@@ -194,7 +288,16 @@ impl Platform for TvPlatform {
                         deliver(Event::Stop);
                         return Ok(());
                     }
-                    e => deliver(e),
+                    e => {
+                        // Animation start times must reflect this key, not
+                        // the last wake-up before an idle stretch.
+                        slint::platform::update_timers_and_animations();
+                        #[cfg(feature = "profile-sandbox")]
+                        let action = Instant::now();
+                        deliver(e);
+                        #[cfg(feature = "profile-sandbox")]
+                        eprintln!("event_us {}", action.elapsed().as_micros());
+                    }
                 }
                 next = app.try_next_event();
             }

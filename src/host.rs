@@ -72,6 +72,8 @@ const CACHED: &str = "/cache/values";
 /// Connect to Matte, before any Slint component is made.
 pub fn start() -> Result<Host, String> {
     let headless = std::env::args().any(|a| a == "--headless");
+    #[cfg(feature = "profile-sandbox")]
+    let headless = headless && !crate::profile::enabled();
     if std::env::var_os("MATTE_API_DIR").is_none() || headless {
         let app = matte_app::start().map_err(|e| e.to_string())?;
         let inner =
@@ -80,10 +82,14 @@ pub fn start() -> Result<Host, String> {
     }
     Stderr::install();
     let app = sandboxed::connect().map_err(|e| format!("the system's APIs: {e}"))?;
+    #[cfg(feature = "profile-sandbox")]
+    let (data, values, cached) = if crate::profile::enabled() { (".", "values", "cache") } else { (DATA, VALUES, CACHED) };
+    #[cfg(not(feature = "profile-sandbox"))]
+    let (data, values, cached) = (DATA, VALUES, CACHED);
     let inner = Inner {
-        data: PathBuf::from(DATA),
-        local: LocalStorage::new(VALUES),
-        cache: CacheStorage::new(CACHED),
+        data: PathBuf::from(data),
+        local: LocalStorage::new(values),
+        cache: CacheStorage::new(cached),
         kind: Kind::Sandboxed { app, next_text: Cell::new(1), text: Cell::new(0) },
     };
     Ok(Host(Rc::new(inner)))
