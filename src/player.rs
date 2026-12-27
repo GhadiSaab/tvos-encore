@@ -36,7 +36,24 @@ pub struct Player {
     /// When music was last asked for on the remote, on Encore's clock:
     /// Now Playing waits for it.
     asked: Option<f64>,
+    /// Music Spotify took for this TV and that hasn't come yet: its song,
+    /// and whether the TV was told to take it over.
+    awaited: Option<(String, bool)>,
 }
+
+/// What to do about music Spotify took for this TV and that isn't here.
+#[derive(Debug, PartialEq, Eq)]
+enum Rescue {
+    /// Take over what the account plays, wherever it does.
+    Activate,
+    /// Still nothing: play the song here, without Spotify's Web API.
+    PlayUri(String),
+}
+
+/// How long after it was asked for music that isn't here is taken over, then
+/// played by Soloist alone, in ms.
+const TAKE_OVER: f64 = 2_500.0;
+const PLAY_ALONE: f64 = 5_000.0;
 
 impl Player {
     pub fn new(device_name: String) -> Player {
@@ -51,7 +68,29 @@ impl Player {
             warned: false,
             seek_to: None,
             asked: None,
+            awaited: None,
         }
+    }
+
+    /// Music asked for that Spotify plays elsewhere, or nowhere: what brings
+    /// it here at `now`, each step once.
+    fn rescue(&mut self, now: f64) -> Option<Rescue> {
+        let since = now - self.asked?;
+        // Not before TAKE_OVER: Spotify can start it here and move it away
+        // within a second.
+        if !self.playback.logged_in || (since >= TAKE_OVER && self.playback.has_track()) {
+            self.awaited = None;
+        }
+        let (_, taken) = self.awaited.as_mut()?;
+        if since >= PLAY_ALONE {
+            return self.awaited.take().map(|(uri, _)| Rescue::PlayUri(uri));
+        }
+        if since >= TAKE_OVER && !*taken {
+            *taken = true;
+            // Already the one playing: its song is on its way.
+            return (!self.playback.active).then_some(Rescue::Activate);
+        }
+        None
     }
 
     /// Whether Now Playing has something to show at `now`: a song here, or
@@ -370,6 +409,21 @@ impl Encore {
     /// in the log with the end of Soloist's own, which may say why.
     pub fn watch_playback(&mut self) {
         self.next_stream();
+        match self.player.rescue(self.now()) {
+            Some(Rescue::Activate) => {
+                trace::warn(format_args!("the music isn't on this TV: taking it over"));
+                self.player.send(Command::Activate);
+            }
+            Some(Rescue::PlayUri(uri)) => {
+                trace::warn(format_args!("the music still isn't on this TV: playing through Soloist alone"));
+                if !self.player.playback.active {
+                    self.player.send(Command::Activate);
+                }
+                self.player.asked = Some(self.now());
+                self.player.send(Command::PlayUri(uri));
+            }
+            None => {}
+        }
         if self.player.never_came(self.now()) {
             self.leave_now_playing();
             self.app.flash("The music didn't start on this TV. Try again", Tone::Warning);
@@ -463,6 +517,7 @@ impl Encore {
             return;
         }
         trace::begin(format_args!("{play:?} from {at_ms} ms, shuffle {shuffle}"));
+        let song = fallback.clone();
         let soloist = move |e: &mut Encore| {
             if !e.player.playback.active {
                 e.player.send(Command::Activate);
@@ -485,6 +540,7 @@ impl Encore {
                     Ok(()) => {
                         trace::web_api();
                         e.player.seek_to = None;
+                        e.player.awaited = Some((song, false));
                         e.player.send(Command::SetShuffle(shuffle));
                     }
                     Err(err) => {
@@ -495,6 +551,7 @@ impl Encore {
             );
         }
         self.player.asked = Some(self.now());
+        self.player.awaited = None;
         self.open(Page::now_playing());
     }
 
@@ -601,6 +658,46 @@ mod tests {
         p.asked = Some(60_000.0);
         event(&mut p, r#"{"type":"auth_state","logged_in":false,"is_active":false,"device_name":"TV"}"#);
         assert!(!p.shows(60_000.0));
+    }
+
+    #[test]
+    fn music_playing_elsewhere_is_brought_here() {
+        let event = |p: &mut Player, json: &str| p.playback.apply(Event::parse(json).unwrap());
+        let start = || {
+            let mut p = Player::new("TV".into());
+            event(&mut p, r#"{"type":"auth_state","logged_in":true,"is_active":false,"device_name":"TV"}"#);
+            p.asked = Some(1_000.0);
+            p.awaited = Some(("spotify:track:1".into(), false));
+            p
+        };
+        // It never comes: taken over, then played alone, each once.
+        let mut p = start();
+        assert_eq!(p.rescue(2_000.0), None, "it's on its way");
+        assert_eq!(p.rescue(3_500.0), Some(Rescue::Activate));
+        assert_eq!(p.rescue(4_500.0), None);
+        assert_eq!(p.rescue(6_000.0), Some(Rescue::PlayUri("spotify:track:1".into())));
+        assert_eq!(p.rescue(7_000.0), None);
+        // It came: left alone, also once it stops.
+        let mut p = start();
+        event(&mut p, r#"{"type":"device_changed","is_active":true,"device_name":"TV"}"#);
+        event(&mut p, r#"{"type":"track_changed","item":{"uri":"spotify:track:1"}}"#);
+        event(&mut p, r#"{"type":"playback_changed","status":"playing"}"#);
+        assert_eq!(p.rescue(1_500.0), None);
+        assert_eq!(p.rescue(3_500.0), None);
+        event(&mut p, r#"{"type":"device_changed","is_active":false,"device_name":"TV"}"#);
+        assert_eq!(p.rescue(6_000.0), None, "moved to another device since: the viewer's choice");
+        // It came and went at once: brought back.
+        let mut p = start();
+        event(&mut p, r#"{"type":"device_changed","is_active":true,"device_name":"TV"}"#);
+        event(&mut p, r#"{"type":"track_changed","item":{"uri":"spotify:track:1"}}"#);
+        event(&mut p, r#"{"type":"playback_changed","status":"playing"}"#);
+        assert_eq!(p.rescue(1_500.0), None);
+        event(&mut p, r#"{"type":"device_changed","is_active":false,"device_name":"TV"}"#);
+        assert_eq!(p.rescue(3_500.0), Some(Rescue::Activate));
+        // Playing through Soloist alone from the start: nothing to bring.
+        let mut p = start();
+        p.awaited = None;
+        assert_eq!(p.rescue(6_000.0), None);
     }
 
     #[test]
