@@ -24,7 +24,9 @@ back when you go up. What plays is always one press away, top right.
 
 The cover over a blurred, dimmed copy of itself. Shuffle, previous,
 play/pause, next, repeat (off, all, one), like the song and Up Next. Up
-from the controls focuses the bar: Left and Right seek ten seconds.
+from the controls focuses the bar: Left and Right seek ten seconds. It opens
+with the song you pick and waits for it; music that doesn't start on the TV in
+8 seconds closes it, and Encore says so.
 
 ![Now Playing](docs/screenshots/playing.png)
 

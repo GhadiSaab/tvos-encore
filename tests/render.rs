@@ -95,6 +95,32 @@ fn a_phone_picking_the_tv_opens_now_playing() {
 }
 
 #[test]
+fn a_song_started_on_the_tv_keeps_now_playing_open_until_it_plays() {
+    let shown = |name: &str, script: &str| {
+        let (p, log) = render(name, script);
+        assert!(log.contains("asking Soloist: PlayUri("), "{name}: {log}");
+        pixel(&p, 1193, 750) == FOCUS
+    };
+    let song = r#"{"uri":"spotify:track:nightdrive","entity_type":"track"}"#;
+    // Nothing played yet. Soloist becomes the one playing first, then tells
+    // what's next, the song, and that it plays.
+    let on = message("start-on", r#"{"type":"device_changed","is_active":true,"device_name":"Living room"}"#);
+    let next = message("start-next", r#"{"type":"queue_changed","previous":[],"upcoming":[]}"#);
+    let track = message("start-track", &format!(r#"{{"type":"track_changed","item":{song}}}"#));
+    let plays = message("start-plays", r#"{"type":"playback_changed","status":"playing"}"#);
+    let start = "home-demo down down down ok";
+    assert!(shown("start", start));
+    assert!(shown("start-on", &format!("{start} {on}")), "closed before the song came");
+    assert!(shown("start-next", &format!("{start} {next}")), "closed before the TV was the one playing");
+    assert!(shown("start-plays", &format!("{start} {next} {on} {track} {plays}")));
+    // Something played: the TV isn't the one playing for a moment.
+    let off = message("start-off", r#"{"type":"device_changed","is_active":false,"device_name":"Living room"}"#);
+    assert!(shown("start-off", &format!("playing-demo back down down down ok {off}")));
+    // Back closes it all the same.
+    assert!(!shown("start-back", &format!("{start} back {next}")));
+}
+
+#[test]
 fn a_very_long_title_leaves_room_for_the_rest() {
     let title = "A very long title that goes on and on ".repeat(4);
     let song = format!(
