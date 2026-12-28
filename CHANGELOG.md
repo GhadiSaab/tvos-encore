@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.8.5] - 2026-12-28
+
 - Music started on the TV plays there, not on another TV with the same name.
 - Now Playing stays open while a song starts, instead of closing at once, and
   Encore says so when the music doesn't start on the TV.
