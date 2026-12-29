@@ -554,13 +554,20 @@ impl Encore {
         manager::log_soloists_end(self.app.data_dir());
     }
 
-    fn remember_playing(&mut self) {
+    pub fn remember_playing(&mut self) {
         let Some(item) = self.player.playback.item.as_ref().and_then(Item::from_entity) else {
             return;
         };
         // Not before it has a name; once only (Soloist says a lot).
-        if self.player.dj_talks() || item.title.is_empty() || self.music.recent.recent.first() == Some(&item) {
+        let guest = self.account.guest();
+        let played = if guest { &mut self.music.guest } else { &mut self.music.recent };
+        if self.player.dj_talks() || item.title.is_empty() || played.recent.first() == Some(&item) {
             return;
+        }
+        // A guest's songs aren't the account's: kept until they leave.
+        if guest {
+            played.remember(item);
+            return self.music.touch();
         }
         self.music.recent.remember(item);
         self.music.touch();
@@ -572,7 +579,7 @@ impl Encore {
 
     /// The mix that plays, if it's one Spotify wouldn't list.
     fn keep_mix(&mut self) {
-        let Some(context) = self.player.playback.context.clone().filter(|_| self.player.playback.has_track()) else { return };
+        let Some(context) = self.player.playback.context.clone().filter(|_| self.player.playback.has_track() && !self.account.guest()) else { return };
         if self.music.keep_mix(&context) {
             if let Err(err) = self.app.local_storage().set_json(crate::music::MIXES_KEY, &self.music.mixes) {
                 log::warn!("encore: the mixes couldn't be saved: {err}");
@@ -644,7 +651,7 @@ impl Encore {
     }
 
     fn note_episode_at(&mut self, item: &Item, at_ms: u64, now: bool) {
-        if item.kind != Kind::Episode {
+        if item.kind != Kind::Episode || self.account.guest() {
             return;
         }
         let when = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());

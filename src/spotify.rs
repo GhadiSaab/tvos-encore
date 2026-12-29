@@ -194,6 +194,15 @@ impl Api {
         Ok(shelves.into_iter().filter(|(_, items)| !items.is_empty()).map(|(title, items)| Shelf { title: title.into(), items }).collect())
     }
 
+    /// Whose account this is.
+    pub fn user(&self) -> Result<String> {
+        #[derive(serde::Deserialize)]
+        struct Me {
+            id: String,
+        }
+        Ok(self.get::<Me>(&format!("{BASE}/me"))?.id)
+    }
+
     /// The viewer's music, each part at once; a part that fails stays as
     /// it was `before`. And whether every part came.
     pub fn catalog(&self, before: Catalog) -> Result<(Catalog, bool)> {

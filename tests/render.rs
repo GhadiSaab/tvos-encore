@@ -232,6 +232,23 @@ fn the_dj_s_button_goes_to_its_next_words() {
 }
 
 #[test]
+fn a_guest_sees_none_of_the_account_s_music_and_leaves_nothing() {
+    // The same record is in front for everyone in the demo's library.
+    let (own, _) = render("own-records", "home-demo");
+    let (guest, log) = render("guest", "guest-demo ok");
+    assert_ne!(load(&own), load(&guest), "the account's records show");
+    assert!(asked(&log).is_empty(), "{log}");
+    // What they play is theirs: there while they are, kept nowhere.
+    let (p, _) = render("guest-plays", "guest-plays-demo");
+    assert!(focused(&p, PLAY));
+    let kept = walk(&dir().join("data-guest-plays")).into_iter().any(|p| p.ends_with("recent-music"));
+    assert!(!kept, "a guest's song was remembered");
+    // The heart is the account's: it does nothing, and doesn't sign in.
+    let (p, _) = render("guest-likes", "guest-plays-demo right right right ok left left left");
+    assert!(focused(&p, PLAY), "still the player");
+}
+
+#[test]
 fn a_key_brings_the_player_back_from_its_cover() {
     let (p, _) = render("resting", "resting-demo");
     assert!(!focused(&p, PLAY), "only the cover");

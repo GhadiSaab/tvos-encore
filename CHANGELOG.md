@@ -10,6 +10,8 @@
 - Mixes that Spotify makes for you stay in Mixes once they played on the TV.
 - The player opens around the record, and leaves only the cover after two
   minutes without the remote.
+- When someone else's phone takes the TV, your music hides until you're back:
+  they get a shelf of what they play, and nothing of theirs stays.
 - Covers are whole, never blurred, with Spotify's logo beside them, as Spotify
   asks.
 

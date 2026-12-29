@@ -71,6 +71,8 @@ pub struct Music {
     /// Playlists that played on this TV and aren't in the viewer's own:
     /// Daily Mixes, Discover Weekly… Spotify's Web API doesn't list them.
     pub mixes: Library,
+    /// What a guest played on this TV, while they have it.
+    pub guest: Library,
     pub catalog: Catalog,
     /// The whole catalog came from Spotify since Encore started (not only
     /// from the cache).
@@ -98,6 +100,7 @@ impl Music {
         Music {
             recent,
             mixes: Library::default(),
+            guest: Library::default(),
             catalog: Catalog::default(),
             fresh: false,
             loading: false,
@@ -129,6 +132,11 @@ impl Music {
     pub fn records(&self) -> Vec<Item> {
         let played = self.recent.recent.iter().chain(&self.catalog.recent).filter(|i| i.kind != Kind::Artist);
         one_of_each(played.chain(&self.catalog.albums), |i| if i.kind == Kind::Track && !i.album_uri.is_empty() { &i.album_uri } else { &i.uri })
+    }
+
+    /// A guest's: what they played.
+    pub fn guest_records(&self) -> Vec<Item> {
+        one_of_each(self.guest.recent.iter(), |i| if i.album_uri.is_empty() { &i.uri } else { &i.album_uri })
     }
 
     /// The mixes played here, then the viewer's playlists.
@@ -202,7 +210,7 @@ pub fn catalog_message(err: &Error) -> &'static str {
 
 impl Encore {
     pub fn load_catalog(&mut self) {
-        if !self.account.signed_in() || self.music.loading {
+        if !self.account.has_session() || self.music.loading {
             return;
         }
         self.music.loading = true;
@@ -236,6 +244,9 @@ impl Encore {
         let query = query.trim().to_string();
         if query.is_empty() {
             return;
+        }
+        if self.account.guest() {
+            return self.app.flash("Search comes back with your music", Tone::Info);
         }
         // Only the account can search. (Links open all the same.)
         if !self.account.signed_in() {
@@ -287,6 +298,10 @@ impl Encore {
     /// Put `item` in the library or take it out: Liked Songs for a song,
     /// following for an artist, saved for the rest.
     pub fn toggle_saved(&mut self, item: &Item) {
+        // Theirs isn't this TV's to change, and the account's isn't theirs.
+        if self.account.guest() {
+            return self.app.flash("Like it on your phone: this TV is signed in to another account", Tone::Info);
+        }
         if !self.account.signed_in() {
             return self.spotify_account();
         }

@@ -284,7 +284,9 @@ impl Encore {
         browse.set_tab(self.nav.tab as i32);
         browse.set_on_bar(self.nav.on_bar);
         browse.set_bar_focus(self.nav.bar_focus.min(if self.player.playback.has_track() { NOW_PLAYING } else { Tab::Settings as usize }) as i32);
-        if self.nav.tab.collection() || self.nav.tab == Tab::Dj {
+        let guest = self.guest_page(self.nav.tab);
+        browse.set_guest(guest);
+        if self.nav.tab.collection() || self.nav.tab == Tab::Dj || guest {
             return self.draw_collection();
         }
         self.set_mood(self.playing_mood());
@@ -418,6 +420,8 @@ impl Encore {
         }
         self.set_mood(if tab == Tab::Dj {
             Some(Palette::dj())
+        } else if self.guest_page(tab) {
+            self.playing_mood()
         } else if focused.is_none() {
             Some(Palette::default())
         } else {
@@ -502,7 +506,7 @@ impl Encore {
         page.set_meta(d.data.as_ref().map(|x| x.meta.as_str()).unwrap_or("").into());
         page.set_text(d.data.as_ref().map(|x| x.description.as_str()).unwrap_or("").into());
         self.set_mood(art.as_ref().map(|a| a.palette));
-        page.set_note(d.note(self.account.signed_in()).into());
+        page.set_note(d.note(self.account.has_session()).into());
         page.set_on_list(d.on_list);
         page.set_focus(d.focus as i32);
         let numbered = header.kind == Kind::Album || (header.kind == Kind::Track && d.data.as_ref().is_some_and(|x| !x.context_uri.is_empty()));

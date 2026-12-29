@@ -227,6 +227,7 @@ fn main() {
     let noter = slint::Timer::default();
     noter.start(slint::TimerMode::Repeated, std::time::Duration::from_secs(5), || {
         with(|e| {
+            e.look_for_guests();
             if e.player.playback.playing() {
                 e.note_episode();
                 e.draw();
@@ -353,7 +354,7 @@ impl Encore {
         job: impl FnOnce(&spotify::Api) -> Result<T> + Send + 'static,
         done: impl FnOnce(&mut Encore, Result<T>) + Send + 'static,
     ) {
-        if !self.account.signed_in() || matte_app::headless() {
+        if !self.account.has_session() || matte_app::headless() {
             return;
         }
         let session = self.account.session.clone();

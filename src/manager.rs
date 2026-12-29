@@ -800,6 +800,25 @@ pub fn log_soloists_end(data: &Path) {
     }
 }
 
+/// The account Soloist plays with: it keeps a folder for each that ever had
+/// this TV, and writes in the one it uses. Its WebSocket doesn't tell.
+/// `None` when that can't be told.
+pub fn user(data: &Path) -> Option<String> {
+    let written = |dir: &Path| {
+        let files = std::fs::read_dir(dir).ok()?.flatten().filter_map(|f| f.metadata().ok());
+        files.filter(|m| m.is_file()).filter_map(|m| m.modified().ok()).max()
+    };
+    let users = std::fs::read_dir(Paths::new(data, data).state.join("cache/Users")).ok()?;
+    users.flatten().filter_map(|u| Some((written(&u.path())?, u.file_name().to_str()?.strip_suffix("-user")?.to_string()))).max().map(|(_, name)| name)
+}
+
+/// Whether the folder name `folder` is `user`'s. A name with other signs than
+/// these may be written another way there: it isn't told from another.
+pub fn same_user(user: &str, folder: &str) -> bool {
+    let plain = |s: &str| s.bytes().all(|b| b.is_ascii_alphanumeric());
+    user.eq_ignore_ascii_case(folder) || !plain(user) || !plain(folder)
+}
+
 /// The ID Soloist goes by among the account's devices: only its log tells,
 /// as it starts.
 pub fn device_id(data: &Path) -> Option<String> {
@@ -825,6 +844,28 @@ fn without_key(text: &str, key: Option<&str>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_account_soloist_plays_with_is_the_one_written_last() {
+        let dir = std::env::temp_dir().join(format!("encore-user-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(user(&dir), None, "never started");
+        let write = |name: &str, secs: u64| {
+            let u = dir.join("soloist-data/cache/Users").join(name);
+            std::fs::create_dir_all(u.join("primary.ldb")).unwrap();
+            let f = std::fs::File::create(u.join("play_history")).unwrap();
+            f.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs)).unwrap();
+        };
+        write("me-user", 100);
+        write("friend-user", 50);
+        write("something", 900);
+        assert_eq!(user(&dir).as_deref(), Some("me"));
+        write("friend-user", 200);
+        assert_eq!(user(&dir).as_deref(), Some("friend"));
+        assert!(same_user("Me", "me") && !same_user("me", "friend"));
+        assert!(same_user("m.e", "m%2ee"), "can't be told");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn soloists_log_is_told_without_the_key() {

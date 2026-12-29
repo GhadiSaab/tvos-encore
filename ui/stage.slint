@@ -262,6 +262,44 @@ component DjSection {
     }
 }
 
+// Someone else's phone has the TV: a record without a cover, theirs to fill.
+component GuestSection {
+    Text {
+        x: 110px;
+        y: 250px;
+        text: "Guest";
+        color: white;
+        font-size: 270px;
+        font-weight: 800;
+        letter-spacing: -14px;
+    }
+    Text {
+        x: 122px;
+        y: 620px;
+        width: 760px;
+        text: BrowseView.records.length > 0 ? BrowseView.records[0].subtitle : "";
+        color: #FFFFFFE6;
+        font-size: 36px;
+        font-weight: 500;
+        wrap: word-wrap;
+    }
+    sleeve := Record {
+        x: 1000px;
+        y: 250px;
+        size: 540px;
+        card: { color: TrackView.has-track ? TrackView.color : #3A3A46 };
+        out: true;
+        turning: TrackView.playing;
+    }
+    Icon {
+        x: sleeve.x + (sleeve.size - self.width) / 2;
+        y: sleeve.y + (sleeve.size - self.height) / 2;
+        data: Glyphs.person;
+        size: 200px;
+        color: #FFFFFFD9;
+    }
+}
+
 // What plays, beside its record.
 component PlayerWords {
     width: 634px;
@@ -481,7 +519,7 @@ export component StageScreen inherits Rectangle {
     // The player is open.
     in property <bool> player;
     property <bool> resting: root.player && TrackView.resting;
-    property <bool> collection: BrowseView.tab >= 1 && BrowseView.tab <= 3;
+    property <bool> collection: BrowseView.tab >= 1 && BrowseView.tab <= 3 && !BrowseView.guest;
     property <bool> scrolled: BrowseView.tab >= 4 && BrowseView.tab <= 5 && !BrowseView.on-bar && BrowseView.scroll > 0;
     // The player's cover: beside the words, then alone in the middle.
     property <length> cover-x: root.resting ? 580px : 120px;
@@ -551,7 +589,13 @@ export component StageScreen inherits Rectangle {
         width: 100%;
         height: 100%;
     }
-    if (BrowseView.tab == 4 || BrowseView.tab == 5) && !root.player: RowsSection {
+    if BrowseView.guest && !root.player: GuestSection {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+    }
+    if (BrowseView.tab == 4 || BrowseView.tab == 5) && !BrowseView.guest && !root.player: RowsSection {
         width: 100%;
         height: 100%;
     }

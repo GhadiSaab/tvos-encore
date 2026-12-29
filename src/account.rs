@@ -23,6 +23,12 @@ pub struct Account {
     /// Whether there is one: the UI thread's copy, never waiting on a
     /// refresh.
     signed_in: bool,
+    /// Whose session it is, once Spotify told.
+    pub user: Option<String>,
+    /// Someone else's phone took the TV: Soloist plays with their account.
+    guest: Option<String>,
+    /// What the last look at Soloist's account said: twice the same counts.
+    looked: Option<String>,
     /// Bumped on every sign-in and sign-out: what was asked for one
     /// account is never shown to the next.
     pub generation: u64,
@@ -39,6 +45,8 @@ pub struct Account {
     pub setup: bool,
     /// Setting a new key while one works.
     pub changing_key: bool,
+    /// Asking Spotify for `user`.
+    asking: bool,
 }
 
 /// One step of setting up, as the screen lists it.
@@ -53,6 +61,9 @@ impl Account {
     pub fn new(session: Option<oauth::Session>, client_id: String, setup: bool) -> Account {
         Account {
             signed_in: session.is_some(),
+            user: None,
+            guest: None,
+            looked: None,
             generation: 0,
             session: oauth::Shared::new(session),
             client_id,
@@ -61,16 +72,46 @@ impl Account {
             url: String::new(),
             setup,
             changing_key: false,
+            asking: false,
         }
     }
 
+    /// Whether the account's music is there to browse: not while a guest has
+    /// the TV.
     pub fn signed_in(&self) -> bool {
+        self.signed_in && !self.guest()
+    }
+
+    /// Whether this TV is signed in to an account, guest or not.
+    pub fn has_session(&self) -> bool {
         self.signed_in
+    }
+
+    pub fn guest(&self) -> bool {
+        self.guest.is_some()
+    }
+
+    /// For the demo steps.
+    pub fn be_guest(&mut self, name: &str) {
+        self.guest = Some(name.into());
+    }
+
+    /// `playing` is the account Soloist plays with, if known. Whether a guest
+    /// came or left.
+    fn look(&mut self, playing: Option<&str>) -> bool {
+        let own = self.user.as_deref().filter(|_| self.signed_in);
+        let guest = playing.filter(|p| own.is_some_and(|own| !manager::same_user(own, p))).map(String::from);
+        // Twice in a row: one account's files may be written last as the
+        // other comes.
+        let sure = self.looked == guest;
+        self.looked = guest.clone();
+        sure && std::mem::replace(&mut self.guest, guest.clone()) != guest
     }
 
     /// Signed in with `session`, or out with `None`.
     pub fn set_session(&mut self, session: Option<oauth::Session>) {
         self.signed_in = session.is_some();
+        (self.user, self.guest, self.looked, self.asking) = (None, None, None, false);
         self.generation += 1;
         self.session.set(session);
     }
@@ -91,7 +132,7 @@ impl Encore {
         if self.player.need_key() {
             self.open_setup_page();
         } else if self.account.setup
-            && !self.account.signed_in()
+            && !self.account.has_session()
             && self.account.pairing.is_none()
             && matches!(self.player.status, Status::Downloading { .. } | Status::Starting | Status::Running { .. })
         {
@@ -103,7 +144,7 @@ impl Encore {
     /// The setup screen's QR code: the key, and, setting up, the sign-in if
     /// not yet.
     fn open_setup_page(&mut self) {
-        self.pair_for(Steps { key: true, account: self.account.setup && !self.account.signed_in() });
+        self.pair_for(Steps { key: true, account: self.account.setup && !self.account.has_session() });
     }
 
     /// Listen for the phone, unless its page asks for just that already.
@@ -160,7 +201,7 @@ impl Encore {
         // left. The page before still counts: a phone may have it open. (A
         // key from the phone keeps its page: the sign-in comes from there
         // next, for the same code.)
-        if self.save_key(key) && self.account.setup && !self.account.signed_in() {
+        if self.save_key(key) && self.account.setup && !self.account.has_session() {
             let page = self.account.pairing.take_if(|p| p.steps() != SIGN_IN);
             self.pair_for(SIGN_IN);
             self.account.scanned = page;
@@ -175,7 +216,7 @@ impl Encore {
         }
         self.account.changing_key = false;
         // Nothing more to ask the phone for.
-        if !self.account.setup || self.account.signed_in() {
+        if !self.account.setup || self.account.has_session() {
             self.unpair();
         }
         // Setting up, the steps on screen say so.
@@ -196,7 +237,7 @@ impl Encore {
     pub fn setup_steps(&self) -> [SetupStep; 4] {
         let status = &self.player.status;
         let key = *status != Status::NeedKey && !self.account.changing_key;
-        let signed_in = self.account.signed_in();
+        let signed_in = self.account.has_session();
         let app = !self.account.client_id.trim().is_empty() || signed_in;
         let picked = self.player.playback.logged_in;
         let key_detail = match status {
@@ -286,13 +327,57 @@ impl Encore {
 
     /// Sign in, or out.
     pub fn spotify_account(&mut self) {
-        if self.account.signed_in() {
+        if self.account.has_session() {
             self.sign_out();
             self.app.flash("Signed out of Spotify", Tone::Info);
             return;
         }
         self.pair_for(SIGN_IN);
         self.open(Page::Account);
+    }
+
+    /// Once in a while: whose account Soloist plays with, the one this TV is
+    /// signed in to or a guest's.
+    pub fn look_for_guests(&mut self) {
+        if !self.account.has_session() || !self.player.playback.logged_in {
+            return;
+        }
+        if self.account.user.is_none() {
+            return self.ask_user();
+        }
+        let playing = manager::user(self.app.data_dir());
+        if self.account.look(playing.as_deref()) {
+            self.guest_changed();
+        }
+    }
+
+    /// Whose session this TV has.
+    fn ask_user(&mut self) {
+        if self.account.asking {
+            return;
+        }
+        self.account.asking = true;
+        self.web(
+            |api| api.user(),
+            |e, r| {
+                e.account.asking = false;
+                match r {
+                    Ok(id) => e.account.user = Some(id),
+                    Err(err) => log::info!("encore: whose account it is: {err}"),
+                }
+            },
+        );
+    }
+
+    pub fn guest_changed(&mut self) {
+        let guest = self.account.guest();
+        log::info!("encore: {}", if guest { "a guest's account has the TV" } else { "the TV is back with its own account" });
+        // The account's pages go with its music.
+        self.nav.pages.retain(|p| matches!(p, Page::NowPlaying { .. }));
+        // What the one before played goes with them.
+        self.music.guest = Library::default();
+        self.music.touch();
+        self.remember_playing();
     }
 
     /// Another account's session, or none: nothing of the one before stays.
@@ -375,19 +460,45 @@ impl Encore {
     /// A request refreshed the session: keep the new one, unless the
     /// viewer signed out meanwhile.
     pub fn session_refreshed(&mut self, session: oauth::Session) {
-        if self.account.signed_in() {
+        if self.account.has_session() {
             self.save_session(&session);
         }
     }
 
     /// A request couldn't get a session.
     pub fn session_failed(&mut self, err: &Error) {
-        if matches!(err, Error::SignIn(_)) && self.account.signed_in() {
+        if matches!(err, Error::SignIn(_)) && self.account.has_session() {
             // The refresh token is spent: the account has to sign in again,
             // and the screens offer it once signed out.
             log::warn!("encore: the Spotify session ended: {err}");
             self.sign_out();
             self.app.notify("Spotify signed this TV out. Sign in again from Home.", Tone::Warning);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_guest_hides_the_account_s_music_and_not_the_account() {
+        let session = oauth::Session { client_id: String::new(), access_token: String::new(), refresh_token: String::new(), expires_at: 0 };
+        let mut a = Account::new(Some(session.clone()), String::new(), false);
+        assert!(!a.look(Some("friend")) && !a.look(Some("friend")), "whose session it is isn't known yet");
+        a.user = Some("me".into());
+        assert!(!a.look(Some("friend")), "once may be a file written late");
+        assert!(a.look(Some("friend")) && !a.look(Some("friend")), "said once");
+        assert!(a.guest() && !a.signed_in() && a.has_session());
+        assert!(!a.look(Some("cousin")) && a.look(Some("cousin")), "another guest");
+        assert!(!a.look(Some("me")) && a.look(Some("me")));
+        assert!(a.signed_in());
+        // Soloist doesn't tell any more: the account's own.
+        assert!(!a.look(None) && !a.look(None) && a.signed_in());
+        // Another session: nothing is known of it.
+        a.look(Some("friend"));
+        a.look(Some("friend"));
+        a.set_session(Some(session));
+        assert!(!a.guest() && a.user.is_none());
     }
 }

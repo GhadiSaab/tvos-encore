@@ -200,6 +200,7 @@ pub struct RowsKey {
     tab: Tab,
     music: u64,
     signed_in: bool,
+    guest: bool,
     logged_in: bool,
     device_name: String,
 }
@@ -436,6 +437,7 @@ impl Encore {
             tab,
             music: self.music.version,
             signed_in: self.account.signed_in(),
+            guest: self.account.guest(),
             logged_in: self.player.playback.logged_in,
             device_name: self.player.device_name.clone(),
         };
@@ -447,6 +449,11 @@ impl Encore {
         let rows = Rc::new(self.make_rows(tab));
         *self.rows.borrow_mut() = Some((key, rows.clone()));
         rows
+    }
+
+    /// Whether a guest has the TV and `tab` has nothing for them.
+    pub fn guest_page(&self, tab: Tab) -> bool {
+        self.account.guest() && !matches!(tab, Tab::Dj | Tab::Settings) && (tab != Tab::Records || self.music.guest.recent.is_empty())
     }
 
     fn make_rows(&self, tab: Tab) -> Vec<Row> {
@@ -461,6 +468,17 @@ impl Encore {
                 "In Spotify, tap the devices icon and choose this TV. Then play everything from here.",
             )
         };
+        // The account's music isn't a guest's to look through: their own
+        // records, and a page that says so for the rest.
+        if self.guest_page(tab) {
+            let how =
+                format!("Your music is hidden while someone else plays here. To bring it back, pick “{}” in Spotify on your phone.", self.player.device_name);
+            return vec![Row::card(Act::Pair, "Guest".into(), &how)];
+        }
+        if self.account.guest() && tab == Tab::Records {
+            let entries = music.guest_records().into_iter().map(Entry::Music).collect();
+            return vec![Row { kind: RowKind::Shelf, title: String::new(), entries }];
+        }
         match tab {
             Tab::Dj => rows.push(if self.player.playback.logged_in {
                 Row::card(Act::Dj, "Start DJ".into(), "Your own radio host. It picks the music and talks between songs.")
@@ -528,6 +546,9 @@ impl Encore {
     pub fn rows_note(&self, tab: Tab) -> String {
         let signed_in = self.account.signed_in();
         let music = &self.music;
+        if self.account.guest() {
+            return String::new();
+        }
         match tab {
             Tab::Records | Tab::Mixes | Tab::Artists | Tab::Library if signed_in && music.loading && !music.catalog.loaded => "Loading your music…".into(),
             Tab::Records | Tab::Mixes | Tab::Artists | Tab::Library if signed_in && music.error.is_some() => {
@@ -565,7 +586,7 @@ impl Encore {
     }
 
     fn load_detail(&mut self) {
-        if !self.account.signed_in() {
+        if !self.account.has_session() {
             return;
         }
         let cache = self.app.cache_storage().clone();
@@ -945,7 +966,7 @@ impl Encore {
         let icons = crate::Icons::get(&self.ui);
         vec![
             row("Name on Spotify", &self.player.device_name, "What phones show in their list of devices", icons.get_tv(), 0),
-            if self.account.signed_in() {
+            if self.account.has_session() {
                 row("Spotify account", "Signed in", "Your music on the TV. OK signs out", icons.get_check_circle(), 1)
             } else {
                 row("Spotify account", "Sign in", "Search and your library, with a phone sign-in", icons.get_phone(), 0)

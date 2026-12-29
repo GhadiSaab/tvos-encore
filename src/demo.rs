@@ -256,6 +256,16 @@ pub fn step(e: &mut Encore, name: &str) -> bool {
         }
         // As before, the TV not picked yet.
         "unpaired-demo" => feed(e, r#"{"type": "auth_state", "logged_in": false, "is_active": false, "device_name": "Living room"}"#),
+        // Someone else's phone took the TV, then played something.
+        "guest-demo" => {
+            step(e, "home-demo");
+            e.account.be_guest("friend");
+            e.guest_changed();
+        }
+        "guest-plays-demo" => {
+            step(e, "guest-demo");
+            feed(e, PLAYING);
+        }
         // The DJ between two songs of its own.
         "dj-song-demo" => {
             step(e, "home-demo");
