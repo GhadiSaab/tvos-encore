@@ -4,11 +4,14 @@
 //! each row with what is there (a hash of what it shows) and changes only
 //! the rows that differ. So a key press moves the focus and nothing is
 //! rebuilt; a cover arriving changes one tile; a new tab's rows replace
-//! the old ones in the same tiles.
+//! the old ones in the same tiles. The records of a section are all in
+//! their model, only the ones near the focus with their pictures: moving
+//! along them changes one number.
 
 use crate::images::Size;
 use crate::nav::{Button, Entry, Page, RowKind, Screen, Tab, NOW_PLAYING};
-use crate::{BrowseView, Card, Encore, EncoreWindow, Layout, PageView, SetupView, StatusView, TrackView};
+use crate::palette::Palette;
+use crate::{shapes, BrowseView, Card, Encore, EncoreWindow, Layout, PageView, SetupView, Shapes, StatusView, TrackView, Ui};
 use slint::{ComponentHandle, Global, Model, ModelRc, Rgb8Pixel, SharedPixelBuffer, VecModel};
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
@@ -63,11 +66,17 @@ fn key(parts: impl Hash) -> u64 {
 }
 
 fn card_key(c: &Card) -> u64 {
-    key((c.title.as_str(), c.subtitle.as_str(), c.kind, c.has_picture, c.playing, c.explicit, c.number.as_str(), c.duration.as_str()))
+    let pictures = (c.has_picture, c.has_big, c.has_songs);
+    key((c.title.as_str(), c.subtitle.as_str(), c.kind, pictures, c.playing, c.explicit, c.number.as_str(), c.duration.as_str()))
 }
 
 /// The window's models.
 pub struct View {
+    records: List<Card>,
+    /// The rows the records were made from.
+    collection: Option<Rc<Vec<crate::nav::Row>>>,
+    /// Ends `still` once the records are in their places.
+    settle: slint::Timer,
     rows: List<crate::Row>,
     shelves: Vec<List<Card>>,
     firsts: List<i32>,
@@ -83,6 +92,9 @@ pub struct View {
 impl View {
     pub fn new(ui: &EncoreWindow) -> View {
         let v = View {
+            records: List::new(),
+            collection: None,
+            settle: slint::Timer::default(),
             rows: List::new(),
             shelves: Vec::new(),
             firsts: List::new(),
@@ -94,6 +106,7 @@ impl View {
             qr_url: String::new(),
         };
         let browse = BrowseView::get(ui);
+        browse.set_records(v.records.rc());
         browse.set_rows(v.rows.rc());
         browse.set_firsts(v.firsts.rc());
         browse.set_settings(v.settings.rc());
@@ -102,9 +115,21 @@ impl View {
         page.set_buttons(v.page_buttons.rc());
         TrackView::get(ui).set_up_next(v.up_next.rc());
         SetupView::get(ui).set_steps(v.setup_steps.rc());
+        let drawn = Shapes::get(ui);
+        drawn.set_vinyl(shapes::vinyl());
+        drawn.set_label(shapes::label());
+        drawn.set_shadow(shapes::shadow(false));
+        drawn.set_shadow_round(shapes::shadow(true));
+        drawn.set_dj_1(shapes::dj_light(0));
+        drawn.set_dj_2(shapes::dj_light(1));
+        drawn.set_dj_3(shapes::dj_light(2));
         v
     }
 }
+
+/// Records this far from the focus have their picture: what shows, and the
+/// next few on their way in. The ones either side of it have it big.
+const NEAR_RECORDS: usize = 7;
 
 /// Tiles this far off the focus don't ask for their pictures yet.
 const NEAR_ROWS: usize = 2;
@@ -136,10 +161,15 @@ impl Encore {
             Screen::Browse => self.draw_browse(),
             Screen::Detail => self.draw_detail(),
             Screen::NowPlaying => {
+                // Its records stay under the player.
+                if self.nav.tab.collection() {
+                    self.draw_collection();
+                }
                 if let Some(Page::NowPlaying { row, col }) = self.nav.pages.last() {
                     let track = TrackView::get(&ui);
                     track.set_row(*row as i32);
                     track.set_focus(*col as i32);
+                    track.set_resting(self.nav.resting);
                 }
             }
             Screen::Queue => self.draw_queue(),
@@ -218,6 +248,7 @@ impl Encore {
 
     /// A tile, a row or a chip for `item`; its picture asked for if `near`.
     fn card(&mut self, item: &Item, size: Size, near: bool) -> Card {
+        let size = if item.kind == Kind::Artist { size.round() } else { size };
         let picture = if near { self.picture(&item.image_url, size) } else { self.images.get(&item.image_url, size).cloned() };
         let playing = !item.uri.is_empty() && self.player.playback.item.as_ref().is_some_and(|p| p.uri == item.uri);
         let progress = self.music.episodes.progress(item);
@@ -226,7 +257,10 @@ impl Encore {
             subtitle: item.subtitle.as_str().into(),
             kind: if item.kind == Kind::Artist { 1 } else { 0 },
             mono: item.mono().into(),
-            color: kind_color(item.kind),
+            color: picture.as_ref().map(|p| p.palette.a).unwrap_or(kind_color(item.kind)),
+            has_big: false,
+            big: Default::default(),
+            has_songs: false,
             has_picture: picture.is_some(),
             picture: picture.map(|p| p.image).unwrap_or_default(),
             playing,
@@ -249,7 +283,11 @@ impl Encore {
         let browse = BrowseView::get(&ui);
         browse.set_tab(self.nav.tab as i32);
         browse.set_on_bar(self.nav.on_bar);
-        browse.set_bar_focus(self.nav.bar_focus.min(if self.player.playback.has_track() { NOW_PLAYING } else { 3 }) as i32);
+        browse.set_bar_focus(self.nav.bar_focus.min(if self.player.playback.has_track() { NOW_PLAYING } else { Tab::Settings as usize }) as i32);
+        if self.nav.tab.collection() || self.nav.tab == Tab::Dj {
+            return self.draw_collection();
+        }
+        self.set_mood(self.playing_mood());
         if self.nav.tab == Tab::Settings {
             browse.set_row_focus(self.nav.settings_focus as i32);
             browse.set_scroll(0.0);
@@ -320,6 +358,119 @@ impl Encore {
         browse.set_note(self.rows_note(self.nav.tab).into());
     }
 
+    /// Records, Mixes and Artists (and the DJ, a section of one).
+    fn draw_collection(&mut self) {
+        let ui = self.ui.clone_strong();
+        let browse = BrowseView::get(&ui);
+        let tab = self.nav.tab;
+        // The player over them: they stay as they were, so the record that
+        // plays doesn't move under it.
+        let kept = self.view.collection.clone().filter(|_| self.screen() == Screen::NowPlaying);
+        let rows = kept.unwrap_or_else(|| self.rows(tab));
+        let entries = rows.first().map(|r| r.entries.as_slice()).unwrap_or_default();
+        if !self.view.collection.as_ref().is_some_and(|before| Rc::ptr_eq(before, &rows)) {
+            self.nav.grids[tab as usize].follow(entries);
+            self.view.collection = Some(rows.clone());
+            browse.set_still(true);
+            self.view.settle.start(slint::TimerMode::SingleShot, std::time::Duration::from_millis(100), || {
+                crate::with(|e| BrowseView::get(&e.ui).set_still(false));
+            });
+        }
+        let focus = self.nav.grids[tab as usize].col(0).min(entries.len().saturating_sub(1));
+        let mut palette = None;
+        let mut cards = Vec::with_capacity(entries.len());
+        for (i, entry) in entries.iter().enumerate() {
+            let away = i.abs_diff(focus);
+            let mut card = match entry {
+                Entry::Music(item) if away > NEAR_RECORDS => {
+                    Card { title: item.title.as_str().into(), kind: i32::from(item.kind == Kind::Artist), ..Default::default() }
+                }
+                _ => self.entry_card(entry, Size::Tile, away <= NEAR_RECORDS),
+            };
+            if let Some(item) = entry.item().filter(|_| away <= 1) {
+                let size = if item.kind == Kind::Artist { Size::RoundArt } else { Size::Art };
+                let big = self.picture(item.big_image(), size);
+                if let Some(big) = &big {
+                    (card.has_big, card.big, card.color) = (true, big.image.clone(), big.palette.a);
+                }
+                card.has_songs = self.has_songs(item);
+                if away == 0 {
+                    let tile = self.images.get(&item.image_url, if item.kind == Kind::Artist { Size::Round } else { Size::Tile });
+                    palette = big.map(|p| p.palette).or_else(|| tile.map(|p| p.palette));
+                }
+            }
+            cards.push((card_key(&card), card));
+        }
+        self.view.records.sync(cards);
+        browse.set_col_focus(focus as i32);
+        browse.set_note(self.rows_note(tab).into());
+        browse.set_dj_button(if !self.player.playback.logged_in {
+            "Pick this TV on your phone first".into()
+        } else if self.player.dj_plays() {
+            "Go to DJ".into()
+        } else {
+            "Start DJ".into()
+        });
+        let focused = entries.get(focus).and_then(Entry::item);
+        browse.set_hands_over(tab.collection() && focused.is_some_and(|i| i.kind != Kind::Artist) && !TrackView::get(&ui).get_talking());
+        if self.screen() == Screen::NowPlaying {
+            return;
+        }
+        self.set_mood(if tab == Tab::Dj {
+            Some(Palette::dj())
+        } else if focused.is_none() {
+            Some(Palette::default())
+        } else {
+            palette
+        });
+    }
+
+    /// The colours of what plays, or Encore's own.
+    fn playing_mood(&self) -> Option<Palette> {
+        let url = self.player.playback.item.as_ref().filter(|_| self.player.playback.has_track()).and_then(|i| i.cover("large")).unwrap_or_default();
+        let p = self.images.get(url, Size::Art).or_else(|| self.images.get(url, Size::Tile)).map(|p| p.palette);
+        Some(p.unwrap_or_default())
+    }
+
+    /// The colours behind the screen; none: as they are, until a cover
+    /// comes with its own.
+    fn set_mood(&mut self, palette: Option<Palette>) {
+        // Behind lists of words the lights go down.
+        let dim = match self.screen() {
+            Screen::Detail | Screen::Queue => true,
+            Screen::Browse => !self.nav.tab.collection() && self.nav.tab != Tab::Dj,
+            _ => false,
+        };
+        self.mood.set(palette, dim);
+        if !self.moves() {
+            if let Some(picture) = self.mood.still() {
+                Ui::get(&self.ui).set_mood(picture);
+            }
+        }
+    }
+
+    /// Whether the light drifts and records turn: with the GPU, unless the
+    /// viewer wants less motion.
+    fn moves(&self) -> bool {
+        Ui::get(&self.ui).get_gpu() && !self.ui.get_reduce_motion()
+    }
+
+    /// 30 times a second: what always moves.
+    pub fn tick(&mut self) {
+        let screen = self.screen();
+        if !self.visible || !self.moves() || !matches!(screen, Screen::Browse | Screen::Detail | Screen::NowPlaying | Screen::Queue) {
+            return;
+        }
+        let ui = Ui::get(&self.ui);
+        ui.set_mood(self.mood.tick());
+        let seconds = crate::mood::TICK.as_secs_f32();
+        ui.set_phase(ui.get_phase() + seconds);
+        // A turn in four seconds; the player's record stops with the music.
+        if screen == Screen::Browse || self.player.playback.playing() {
+            ui.set_turn((ui.get_turn() + 90.0 * seconds) % 360.0);
+        }
+    }
+
     fn about(&self) -> String {
         let version = env!("CARGO_PKG_VERSION");
         match &self.player.status {
@@ -336,8 +487,8 @@ impl Encore {
         let page = PageView::get(&ui);
         let Some(Page::Detail(d)) = self.nav.pages.last().cloned() else { return };
         let header = d.header().clone();
-        let big = d.data.as_ref().map(|x| x.image_url.clone()).filter(|u| !u.is_empty()).unwrap_or_else(|| header.image_url.clone());
-        let art = self.picture(&big, Size::Art);
+        let big = d.data.as_ref().map(|x| x.image_url.clone()).filter(|u| !u.is_empty()).unwrap_or_else(|| header.big_image().to_string());
+        let art = self.picture(&big, if header.kind == Kind::Artist { Size::RoundArt } else { Size::Art });
         let mut card = self.card(&header, Size::Tile, false);
         if header.kind == Kind::Artist {
             card.subtitle = Default::default();
@@ -350,15 +501,7 @@ impl Encore {
         page.set_kind(header.kind.label().to_uppercase().into());
         page.set_meta(d.data.as_ref().map(|x| x.meta.as_str()).unwrap_or("").into());
         page.set_text(d.data.as_ref().map(|x| x.description.as_str()).unwrap_or("").into());
-        page.set_has_backdrop(art.as_ref().is_some_and(|a| a.backdrop.is_some()));
-        if let Some(a) = &art {
-            if let Some(b) = &a.backdrop {
-                page.set_backdrop(b.clone());
-            }
-            page.set_tint(a.tint);
-        } else {
-            page.set_tint(kind_color(header.kind).darker(0.5));
-        }
+        self.set_mood(art.as_ref().map(|a| a.palette));
         page.set_note(d.note(self.account.signed_in()).into());
         page.set_on_list(d.on_list);
         page.set_focus(d.focus as i32);
@@ -428,10 +571,49 @@ impl Encore {
         self.view.up_next.sync(rows);
     }
 
-    /// What plays: the bar's pill, Now Playing, Up Next.
+    /// The music asked for, in the player until it comes: whether there is.
+    fn draw_on_its_way(&mut self) -> bool {
+        if self.screen() != Screen::NowPlaying {
+            return false;
+        }
+        let Some(item) = self.player.on_its_way(self.now()).cloned() else { return false };
+        let art = self.picture(item.big_image(), Size::Art).or_else(|| self.images.get(&item.image_url, Size::Tile).cloned());
+        let track = TrackView::get(&self.ui);
+        track.set_title(item.title.as_str().into());
+        track.set_by(item.subtitle.as_str().into());
+        track.set_album(Default::default());
+        track.set_from(Default::default());
+        track.set_explicit(item.explicit);
+        track.set_talking(item.uri == crate::music::DJ);
+        track.set_playing(true);
+        track.set_can_like(false);
+        track.set_liked(false);
+        self.draw_cover(art);
+        true
+    }
+
+    /// The player's cover and its colours.
+    fn draw_cover(&mut self, art: Option<crate::images::Picture>) {
+        let track = TrackView::get(&self.ui);
+        track.set_has_cover(art.is_some());
+        let palette = if track.get_talking() { Some(Palette::dj()) } else { art.as_ref().map(|a| a.palette) };
+        track.set_color(palette.unwrap_or_default().a);
+        if let Some(a) = art {
+            track.set_cover(a.image);
+        }
+        if matches!(self.screen(), Screen::NowPlaying | Screen::Queue) {
+            self.set_mood(palette);
+        }
+    }
+
+    /// What plays: the menu's pill, Now Playing, Up Next.
     fn draw_track(&mut self) {
+        if self.draw_on_its_way() {
+            return self.draw_position();
+        }
         let ui = self.ui.clone_strong();
         let track = TrackView::get(&ui);
+        track.set_talking(self.player.dj_talks());
         let p = &self.player.playback;
         let item = p.item.clone().unwrap_or_default();
         track.set_has_track(p.has_track());
@@ -462,16 +644,13 @@ impl Encore {
         let url = item.cover("large").unwrap_or_default().to_string();
         let big = matches!(self.screen(), Screen::NowPlaying | Screen::Queue);
         let art = if big { self.picture(&url, Size::Art) } else { self.picture(&url, Size::Tile) };
-        // Small, the pill uses whichever it has.
-        let art = art.or_else(|| self.images.get(&url, Size::Art).cloned());
-        track.set_has_cover(art.is_some());
-        track.set_has_backdrop(art.as_ref().is_some_and(|a| a.backdrop.is_some()));
-        if let Some(a) = art {
-            track.set_cover(a.image);
-            track.set_tint(a.tint);
-            if let Some(b) = a.backdrop {
-                track.set_backdrop(b);
-            }
+        // Until it comes, whichever there is.
+        let art = art.or_else(|| [Size::Art, Size::Tile].iter().find_map(|&s| self.images.get(&url, s).cloned()));
+        self.draw_cover(art);
+        // The next song's cover, ready for when it starts.
+        if big {
+            let next = self.player.playback.upcoming.first().and_then(|q| q.item.cover("large")).unwrap_or_default().to_string();
+            self.picture(&next, Size::Art);
         }
         let warning = match &self.player.status {
             Status::Running { days_left: Some(d), .. } if *d <= manager::WARN_DAYS => crate::player::expiry_text(*d),
@@ -486,6 +665,12 @@ impl Encore {
             return;
         }
         let track = TrackView::get(&self.ui);
+        if self.player.on_its_way(self.now()).is_some() {
+            track.set_elapsed(Default::default());
+            track.set_remaining(Default::default());
+            track.set_progress(0.0);
+            return;
+        }
         let dur = self.player.playback.item.as_ref().and_then(|i| i.duration_ms()).unwrap_or(0) as f64;
         let mut at = self.player.playback.position.at(self.now());
         if dur > 0.0 {

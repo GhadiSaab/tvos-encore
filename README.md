@@ -9,30 +9,49 @@ going through Matte's audio.
 Every picture below is the real app, rendered headlessly from made-up
 music (`tools/screenshots.sh`): no VM, no Spotify account, no network.
 
-## Home
+## Your records
 
-Shelves of your music: what you played recently, your playlists, what's
-on repeat, your top artists, saved albums and podcasts. The focused tile
-lifts and grows; the tab bar slides away as you scroll down and comes
-back when you go up. What plays is always one press away, top right.
+Encore opens on your music as a collection of records. The one in front is
+big, half out of its sleeve and turning, its name across the screen, the
+whole room in its cover's colours; Left and Right go along the collection.
+**OK plays it where it is**, all of it (a song, in its album). **Down** opens
+its songs.
 
-![Home](docs/screenshots/home.png)
+![Your records](docs/screenshots/records.png)
 
-![Home, further down: your songs and top artists](docs/screenshots/home-shelves.png)
+Up goes to the menu:
+
+- **DJ**: Spotify's DJ, started from the TV. It picks the music and talks
+  between songs. (Spotify has it for Premium accounts in some countries.)
+- **Records**: what played last, here and elsewhere, then your saved albums.
+- **Mixes**: your playlists. Spotify doesn't let apps list the mixes it makes
+  for you (Daily Mix, Discover Weekly…): play one on this TV from your phone
+  once and it stays here.
+- **Artists**: those you play most, then those you follow. OK opens one.
+- **Library**, **Search** and the settings, as rows.
+
+What plays is always one press away, top right.
+
+| The DJ | Artists |
+| --- | --- |
+| ![The DJ](docs/screenshots/dj.png) | ![Artists](docs/screenshots/artists.png) |
 
 ## Now Playing
 
-The cover over a blurred, dimmed copy of itself. Shuffle, previous,
-play/pause, next, repeat (off, all, one), like the song and Up Next. Up
-from the controls focuses the bar: Left and Right seek ten seconds. It opens
-with the song you pick and waits for it; music that doesn't start on the TV in
-8 seconds closes it, and Encore says so.
+The record in front moves over and the player opens beside it. Shuffle,
+previous, play/pause, next, repeat (off, all, one), like the song and Up
+Next. Up from the controls focuses the bar: Left and Right seek ten seconds.
+It opens with the music you pick and waits for it; music that doesn't start
+on the TV in 8 seconds closes it, and Encore says so. After two minutes
+without the remote only the cover stays, big; any key brings the player back.
 
 ![Now Playing](docs/screenshots/playing.png)
 
 | Seeking | Up Next |
 | --- | --- |
 | ![Seeking](docs/screenshots/seek.png) | ![Up Next](docs/screenshots/queue.png) |
+
+![The cover alone](docs/screenshots/resting.png)
 
 ## Albums, playlists, artists, podcasts
 
@@ -51,7 +70,7 @@ Podcasts pick up where they stopped. Encore notes where an episode is
 while it plays, so starting it again resumes there, a few seconds back
 (from the start once it was played to the end). Episodes Encore hasn't
 played take Spotify's own resume point. Their rows show what's left
-with a thin bar, or Played; Home has **Continue Listening** with the
+with a thin bar, or Played; the library has **Continue Listening** with the
 ones under way, and so does Matte's Home row.
 
 | A podcast's episodes | Continue Listening |
@@ -62,8 +81,8 @@ ones under way, and so does Matte's Home row.
 
 Search songs, artists, albums, playlists, podcasts and episodes, or paste
 an `open.spotify.com` link. Recent searches are kept for a quick repeat.
-The library has Liked Songs, your playlists, albums, followed artists and
-podcasts.
+The library has Liked Songs, your playlists, albums, followed artists,
+podcasts and the songs on repeat.
 
 ![Search results](docs/screenshots/search.png)
 
@@ -106,7 +125,7 @@ you choose **Finish later**), so nobody takes the first tick for the end:
 2. **Your Spotify app**, on the same page and the same Spotify site: the
    page walks you through making a free app named after you (copy buttons
    for every field) and sends its client ID to the TV, which keeps it.
-3. **Sign in to Spotify**, still on that page, for Home's shelves, search
+3. **Sign in to Spotify**, still on that page, for your records, search
    and your library. No password is typed on the TV. (Later: Settings >
    Spotify account shows a code for just this step.)
 4. **Pick the TV once from a phone.** Soloist signs in through Spotify
@@ -142,7 +161,7 @@ bridge: pick the TV from Spotify on the host.
 
 ### The Spotify Web API client
 
-Search, the library and Home use Spotify's Web API with Authorization Code
+Search, the library and your records use Spotify's Web API with Authorization Code
 + PKCE. Encore has no client ID of its own: each household makes its own
 free app on Spotify for Developers (step 2 above), so nobody waits on
 anyone's list, and no secret is involved (PKCE needs none). Spotify allows
@@ -184,14 +203,21 @@ is no client secret anywhere, and the refresh token stays on the TV.
 - **Fast on a TV.** The screen's lists are models Encore keeps and changes
   row by row, so a key press moves the focus and rebuilds nothing. Covers
   are fetched four at a time off the UI thread, only near the focus,
-  decoded at the size they're drawn, and cached. Only geometry animates,
-  on Matte's motion curve, and Reduce Motion is honoured.
+  decoded at the size they're drawn, and cached. The vinyl and the shadows
+  are pictures drawn once at the start; the light behind is one small
+  picture the GPU stretches. What always moves (that light, the record)
+  does so 30 times a second, and stands still with Reduce Motion or
+  without the GPU.
+- **Covers stay as Spotify wants them**
+  ([design guidelines](https://developer.spotify.com/documentation/design)):
+  whole, never blurred, nothing over them, with Spotify's logo on every
+  screen that shows them. What is behind takes their colours only.
 - **The music stops when you leave Encore.** Matte apps run only while
   they're on screen.
 
 The code: `src/main.rs` (state, Soloist, the Web API), `src/nav.rs`
 (pages and the remote), `src/draw.rs` (the screen), `src/images.rs`
-(covers), `src/spotify.rs` (the Web API), `ui/main.slint` (the window).
+(covers), `src/shapes.rs` (what it draws itself), `src/spotify.rs` (the Web API), `ui/main.slint` (the window).
 
 It needs a Matte with audio streams for apps (decision 0041 in Matte).
 
@@ -200,7 +226,8 @@ It needs a Matte with audio streams for apps (decision 0041 in Matte).
 | Key | Does |
 | --- | --- |
 | Arrows, OK | Move, open, play |
-| Back | Close a page; on a tab, go to the tab bar; on Home's bar, leave |
+| Down | On a record: its songs |
+| Back | Close a page; in a section, go to the menu; on the menu, go to Records, then leave |
 | Menu | On a song: add it to Up Next. In Now Playing: Up Next |
 | Play/Pause, ⏩, ⏪ | Anywhere: play or pause, next, previous |
 | Info | Now Playing |

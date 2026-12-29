@@ -247,6 +247,7 @@ impl Encore {
         self.unpair();
         self.app.flash("The account was forgotten", Tone::Info);
         self.music.recent = Library::default();
+        self.music.mixes = Library::default();
         self.music.search.history.clear();
         self.music.episodes = Default::default();
         self.music.episodes_saved = None;
@@ -263,7 +264,15 @@ impl Encore {
         let store = self.app.local_storage();
         self.account.client_id.clear();
         self.account.setup = true;
-        for key in [catalog::RECENT_KEY, tvos_encore::episodes::KEY, oauth::SESSION_KEY, oauth::CLIENT_ID_KEY, crate::music::SEARCHES_KEY, SETUP_DONE_KEY] {
+        for key in [
+            catalog::RECENT_KEY,
+            crate::music::MIXES_KEY,
+            tvos_encore::episodes::KEY,
+            oauth::SESSION_KEY,
+            oauth::CLIENT_ID_KEY,
+            crate::music::SEARCHES_KEY,
+            SETUP_DONE_KEY,
+        ] {
             if let Err(err) = store.remove(key) {
                 log::warn!("encore: {key} couldn't be removed: {err}");
             }

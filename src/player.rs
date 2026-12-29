@@ -42,6 +42,8 @@ pub struct Player {
     /// What played here when music was last asked for: it goes on until the
     /// music asked for comes, and isn't it.
     before: Option<Before>,
+    /// The music asked for, as the player shows it until it comes.
+    pub starting: Option<Item>,
 }
 
 /// What played on this TV when something else was asked for.
@@ -81,7 +83,24 @@ impl Player {
             asked: None,
             awaited: None,
             before: None,
+            starting: None,
         }
+    }
+
+    /// The music asked for that hasn't come yet at `now`.
+    pub fn on_its_way(&self, now: f64) -> Option<&Item> {
+        let since = now - self.asked.filter(|at| waits(*at, now))?;
+        self.starting.as_ref().filter(|i| !self.came(&i.uri, since))
+    }
+
+    /// Whether the DJ talks: between its songs Soloist plays what it says,
+    /// which isn't a song.
+    pub fn dj_talks(&self) -> bool {
+        self.playing_uri().starts_with("spotify:media:")
+    }
+
+    pub fn dj_plays(&self) -> bool {
+        self.playback.has_track() && self.playback.context.as_ref().is_some_and(|c| c.uri == crate::music::DJ)
     }
 
     /// Music is asked for at `now`.
@@ -396,6 +415,7 @@ impl Encore {
                 // What plays, in the recent list: Soloist tells the URI
                 // first and its name and cover a moment later.
                 self.remember_playing();
+                self.keep_mix();
                 // An episode resuming through Soloist alone: there now.
                 if let Some((want, at)) = self.player.seek_to.clone() {
                     if want == uri && self.player.playback.playing() {
@@ -412,7 +432,7 @@ impl Encore {
                 }
                 // A phone picked the TV: show what plays, unless the
                 // viewer is somewhere in the app.
-                if !had_track && self.player.playback.has_track() && self.nav.pages.is_empty() && self.nav.on_bar && !self.account.setup {
+                if !had_track && self.player.playback.has_track() && self.nav.idle() && !self.account.setup {
                     self.open(Page::now_playing());
                 }
                 self.leave_now_playing();
@@ -486,7 +506,7 @@ impl Encore {
             return;
         };
         // Not before it has a name; once only (Soloist says a lot).
-        if item.title.is_empty() || self.music.recent.recent.first() == Some(&item) {
+        if self.player.dj_talks() || item.title.is_empty() || self.music.recent.recent.first() == Some(&item) {
             return;
         }
         self.music.recent.remember(item);
@@ -495,6 +515,38 @@ impl Encore {
             log::warn!("encore: recent music couldn't be saved: {err}");
         }
         self.publish_home();
+    }
+
+    /// The mix that plays, if it's one Spotify wouldn't list.
+    fn keep_mix(&mut self) {
+        let Some(context) = self.player.playback.context.clone().filter(|_| self.player.playback.has_track()) else { return };
+        if self.music.keep_mix(&context) {
+            if let Err(err) = self.app.local_storage().set_json(crate::music::MIXES_KEY, &self.music.mixes) {
+                log::warn!("encore: the mixes couldn't be saved: {err}");
+            }
+        }
+    }
+
+    /// Spotify's DJ. Only Soloist can play it: the Web API doesn't know it.
+    pub fn start_dj(&mut self) {
+        if self.player.dj_plays() {
+            if !self.player.playback.playing() {
+                self.player.send(Command::Play);
+            }
+            return self.open(Page::now_playing());
+        }
+        if !self.ready_to_play() {
+            return;
+        }
+        trace::begin("the DJ");
+        if !self.player.playback.active {
+            self.player.send(Command::Activate);
+        }
+        self.player.send(Command::PlayUri(crate::music::DJ.into()));
+        self.player.starting = Some(Item { title: "DJ".into(), subtitle: "Tuning in…".into(), ..Item::from_uri(crate::music::DJ.into()) });
+        let now = self.now();
+        self.player.asks(now);
+        self.open(Page::now_playing());
     }
 
     /// The name phones show, from the keyboard.
@@ -551,6 +603,7 @@ impl Encore {
     /// resuming).
     pub fn play(&mut self, play: Play, fallback: String, shuffle: bool, at_ms: u64) {
         if !self.ready_to_play() {
+            self.player.starting = None;
             return;
         }
         trace::begin(format_args!("{play:?} from {at_ms} ms, shuffle {shuffle}"));

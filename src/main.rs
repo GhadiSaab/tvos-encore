@@ -5,7 +5,7 @@
 //!
 //! Spotify's Soloist plays: Encore downloads and runs it, hands its sound
 //! to Matte's audio stream and is its screen. Around it, a TV music app on
-//! Spotify's Web API: Home, Search, the library, albums, playlists,
+//! Spotify's Web API: the DJ, Records, Mixes, Artists, Search, the library, albums, playlists,
 //! artists and podcasts, Now Playing and Up Next.
 //!
 //! `Encore` holds four parts, each with its own state, and joins them:
@@ -15,7 +15,9 @@
 //! - `nav.rs`: where the viewer is and what the remote does there.
 //!
 //! And around them: `draw.rs` (the state on screen, changing only what
-//! changed), `images.rs` (covers), `work.rs` (threads for the network),
+//! changed), `images.rs` (covers), `palette.rs` (their colours),
+//! `mood.rs` (the light behind the screens), `shapes.rs` (the vinyl and
+//! other pictures Encore draws itself), `work.rs` (threads for the network),
 //! `demo.rs` (made-up states for headless screenshots and tests).
 
 mod account;
@@ -25,12 +27,15 @@ mod fonts;
 mod home;
 mod host;
 mod images;
+mod mood;
 mod music;
 mod nav;
+mod palette;
 mod player;
 #[cfg(feature = "profile-sandbox")]
 mod profile;
 mod sandboxed;
+mod shapes;
 mod work;
 
 use account::Account;
@@ -70,8 +75,10 @@ pub struct Encore {
     dwell: slint::Timer,
     /// Encore's rows on Matte's Home.
     home: home::Home,
-    /// The tabs' rows as last made, and what they were made from.
+    /// The sections' rows as last made, and what they were made from.
     rows: RefCell<Option<(nav::RowsKey, std::rc::Rc<Vec<nav::Row>>)>>,
+    /// The light behind the screens.
+    pub mood: mood::Mood,
     /// The Web API's requests.
     web: Pool,
     /// Covers, fetched and decoded.
@@ -136,6 +143,7 @@ fn main() {
     let store = app.local_storage();
     let device_name = player::device_name(store);
     let recent = store.get_json::<Library>(catalog::RECENT_KEY).ok().flatten().unwrap_or_default();
+    let mixes = store.get_json::<Library>(music::MIXES_KEY).ok().flatten().unwrap_or_default();
     let episodes = store.get_json::<tvos_encore::episodes::Episodes>(tvos_encore::episodes::KEY).ok().flatten().unwrap_or_default();
     let history = store.get_json::<Vec<String>>(music::SEARCHES_KEY).ok().flatten().unwrap_or_default();
     let client_id = store.get_string(oauth::CLIENT_ID_KEY).ok().flatten().filter(|id| !id.trim().is_empty()).unwrap_or_default();
@@ -153,12 +161,13 @@ fn main() {
         ui: ui.clone_strong(),
         player: Player::new(device_name),
         account: Account::new(session, client_id, setup),
-        music: Music { catalog: kept.unwrap_or_default(), episodes, ..Music::new(recent, history) },
+        music: Music { catalog: kept.unwrap_or_default(), mixes, episodes, ..Music::new(recent, history) },
         nav: Nav::new(),
         images: Images::new(matte_app::headless() && !app.sandboxed()),
         cover_update: slint::Timer::default(),
         rows: RefCell::new(None),
         home: home::Home::default(),
+        mood: mood::Mood::default(),
         dwell: slint::Timer::default(),
         web: Pool::new("web", 4),
         fetch: Pool::new("covers", images::RUNNING),
@@ -206,7 +215,14 @@ fn main() {
     });
     // Where the song is, twice a second, while it shows.
     let ticker = slint::Timer::default();
-    ticker.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(500), || with(|e| e.draw_position()));
+    ticker.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(500), || {
+        with(|e| {
+            e.draw_position();
+            e.rest();
+        })
+    });
+    let mover = slint::Timer::default();
+    mover.start(slint::TimerMode::Repeated, mood::TICK, || with(|e| e.tick()));
     // Where an episode is, noted while it plays.
     let noter = slint::Timer::default();
     noter.start(slint::TimerMode::Repeated, std::time::Duration::from_secs(5), || {

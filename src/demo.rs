@@ -239,7 +239,7 @@ pub fn step(e: &mut Encore, name: &str) -> bool {
             e.status(running(Some(80)));
             feed(e, r#"{"type": "auth_state", "logged_in": false, "is_active": false, "device_name": "Living room"}"#);
         }
-        // Signed in, the TV paired, nothing playing: Home.
+        // Signed in, the TV paired, nothing playing: Records.
         "home-demo" => {
             e.account.setup = false;
             e.status(running(Some(80)));
@@ -256,6 +256,17 @@ pub fn step(e: &mut Encore, name: &str) -> bool {
         }
         // As before, the TV not picked yet.
         "unpaired-demo" => feed(e, r#"{"type": "auth_state", "logged_in": false, "is_active": false, "device_name": "Living room"}"#),
+        // The DJ talks before its first song.
+        "dj-demo" => {
+            step(e, "home-demo");
+            let talk = PLAYING.replace("spotify:track:nightdrive", "spotify:media:talk").replace("Night Drive", "Up next").replace("The Lanterns", "DJ X");
+            feed(e, &talk.replace("spotify:playlist:evening", crate::music::DJ).replace("Evening Drive", "DJ").replace("explicit", ""));
+        }
+        // Nobody touched the remote for a while.
+        "resting-demo" => {
+            step(e, "playing-demo");
+            e.nav.resting = true;
+        }
         // A phone picked it: a track plays, with what comes next.
         "playing-demo" | "expiring-demo" => {
             step(e, "home-demo");
@@ -305,6 +316,7 @@ pub fn step(e: &mut Encore, name: &str) -> bool {
             step(e, "playing-demo");
             e.nav.pages.clear();
             e.nav.tab = Tab::Library;
+            e.nav.on_bar = true;
             e.nav.bar_focus = Tab::Library as usize;
         }
         "album-demo" => {

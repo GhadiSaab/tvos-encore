@@ -5,7 +5,7 @@
 import { Theme, Icons } from "@matte/theme.slint";
 import { Icon, ListRow } from "@matte/components.slint";
 import { PageView } from "types.slint";
-import { Art, Pill, TrackRow, Backdrop, Heading } from "pieces.slint";
+import { Art, Pill, TrackRow, SpotifyLogo, Heading } from "pieces.slint";
 
 export component PageScreen inherits Rectangle {
     // Down the list: the header slides away and the list has the screen.
@@ -16,15 +16,12 @@ export component PageScreen inherits Rectangle {
         + (PageView.albums-at >= 0 && PageView.focus >= PageView.albums-at && PageView.focus > self.keep ? 70px : 0px);
     animate lift, list-scroll { duration: Theme.row-scroll; easing: Theme.ease; }
 
-    Backdrop {
-        width: 100%;
-        height: 100%;
-        has-picture: PageView.has-backdrop;
-        picture: PageView.backdrop;
-        tint: PageView.tint;
-    }
     Rectangle {
         y: 0px - root.lift;
+        SpotifyLogo {
+            x: root.width - 96px - self.width;
+            y: 54px;
+        }
         Art {
             x: 96px;
             y: 110px;
@@ -44,7 +41,7 @@ export component PageScreen inherits Rectangle {
             alignment: end;
             Text {
                 text: PageView.kind;
-                color: Theme.text-2;
+                color: #FFFFFFCC;
                 font-size: 22px;
                 font-weight: 700;
                 letter-spacing: 1.5px;
@@ -66,13 +63,13 @@ export component PageScreen inherits Rectangle {
             }
             Text {
                 text: PageView.meta;
-                color: Theme.text-2;
+                color: #FFFFFFCC;
                 font-size: 22px;
                 overflow: elide;
             }
             if PageView.text != "": Text {
                 text: PageView.text;
-                color: Theme.text-3;
+                color: #FFFFFFA6;
                 font-size: 22px;
                 wrap: word-wrap;
                 max-height: 60px;
@@ -128,7 +125,7 @@ export component PageScreen inherits Rectangle {
             width: 1200px;
             wrap: word-wrap;
             text: PageView.note;
-            color: Theme.text-3;
+            color: #FFFFFFA6;
             font-size: 26px;
         }
     }

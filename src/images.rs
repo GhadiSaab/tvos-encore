@@ -1,13 +1,16 @@
 //! Pictures: covers fetched off the UI thread, a few at a time, decoded
 //! at the size they're drawn (the renderer scales by picking pixels, so a
 //! picture made at its size looks best and costs least), and kept in a
-//! small cache. A cover drawn big also gets its blurred, dimmed copy for
-//! the page behind it, and its colour.
+//! small cache. Covers are shown whole, never blurred, cropped or written
+//! on (Spotify's design guidelines); what is behind them is painted in
+//! their colours (`Palette`). Their round corners are cut here, once, so
+//! the GPU doesn't clip each cover on every frame.
 //!
 //! `demo:` URLs are drawn here instead, for the headless screenshots.
 
+use crate::palette::Palette;
 use matte_app::CacheStorage;
-use slint::{Rgb8Pixel, Rgba8Pixel, SharedPixelBuffer};
+use slint::{Rgba8Pixel, SharedPixelBuffer};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
@@ -17,16 +20,38 @@ pub enum Size {
     Thumb,
     /// A tile: 300 px, 330 px focused.
     Tile,
-    /// A page's or the player's cover, with its backdrop.
+    /// A page's, the player's or the focused record's cover.
     Art,
+    /// An artist, round: a tile, and big.
+    Round,
+    RoundArt,
 }
 
 impl Size {
     fn px(self) -> u32 {
         match self {
             Size::Thumb => 64,
-            Size::Tile => 330,
-            Size::Art => 640,
+            Size::Tile | Size::Round => 330,
+            Size::Art | Size::RoundArt => 640,
+        }
+    }
+
+    /// The corners' radius: 8 px at the size it shows (4 px in a list), as
+    /// Spotify asks; an artist is a circle.
+    fn radius(self) -> f32 {
+        match self {
+            Size::Thumb => 4.5,
+            Size::Tile | Size::Art => 9.0,
+            Size::Round | Size::RoundArt => self.px() as f32 / 2.0,
+        }
+    }
+
+    /// The same for an artist's picture.
+    pub fn round(self) -> Size {
+        match self {
+            Size::Tile => Size::Round,
+            Size::Art => Size::RoundArt,
+            s => s,
         }
     }
 }
@@ -34,27 +59,25 @@ impl Size {
 /// What a fetch makes, off the UI thread (`slint::Image` isn't `Send`).
 pub struct Decoded {
     pixels: SharedPixelBuffer<Rgba8Pixel>,
-    backdrop: Option<SharedPixelBuffer<Rgb8Pixel>>,
-    tint: [u8; 3],
+    palette: Palette,
 }
 
 #[derive(Clone)]
 pub struct Picture {
     pub image: slint::Image,
-    pub backdrop: Option<slint::Image>,
-    pub tint: slint::Color,
+    pub palette: Palette,
 }
 
 type Key = (String, Size);
 
 /// At most this many fetches at once.
 pub const RUNNING: usize = 4;
-/// Limit both metadata and decoded pixels. A large cover with its
-/// backdrop costs more than five tiles, before any GPU copies.
+/// Limit both metadata and decoded pixels. A large cover costs nearly
+/// four tiles, before any GPU copies.
 const PIXEL_BUDGET: usize = 48 * 1024 * 1024;
 fn bytes(size: Size) -> usize {
     let edge = size.px() as usize;
-    4 * edge * edge + if size == Size::Art { 3 * 640 * 360 } else { 0 }
+    4 * edge * edge
 }
 
 const KEEP: usize = 150;
@@ -133,11 +156,7 @@ impl Images {
         }
         match result {
             Ok(d) => {
-                let picture = Picture {
-                    image: slint::Image::from_rgba8_premultiplied(d.pixels),
-                    backdrop: d.backdrop.map(slint::Image::from_rgb8),
-                    tint: slint::Color::from_rgb_u8(d.tint[0], d.tint[1], d.tint[2]),
-                };
+                let picture = Picture { image: slint::Image::from_rgba8_premultiplied(d.pixels), palette: d.palette };
                 if self.done.insert(key.clone(), picture).is_none() {
                     self.decoded_bytes += bytes(key.1);
                     self.order.push_back(key);
@@ -209,29 +228,42 @@ fn cache_key(url: &str) -> String {
     format!("cover-{hex}")
 }
 
+/// The picture at `size`, whole (one that isn't square leaves room at its
+/// sides), its corners cut, and its colours.
 fn decode(img: image::RgbImage, size: Size) -> Decoded {
     use image::imageops::{resize, FilterType};
     let px = size.px();
-    let square = image::DynamicImage::ImageRgb8(img).resize_to_fill(px, px, FilterType::Triangle).to_rgb8();
-    // Its colour: a 1-pixel average, kept from being too dark or bright.
-    let small = resize(&square, 12, 12, FilterType::Triangle);
-    let avg = resize(&small, 1, 1, FilterType::Triangle).get_pixel(0, 0).0;
-    let tint = avg.map(|c| (c as f32 * 0.55 + 12.0) as u8);
-    let backdrop = (size == Size::Art).then(|| {
-        // Blurred: down to 12 × 12, back up smoothly; dimmed.
-        let mut b = resize(&small, 640, 360, FilterType::Triangle);
-        for p in b.pixels_mut() {
-            p.0 = p.0.map(|c| (c as f32 * 0.62) as u8);
-        }
-        SharedPixelBuffer::clone_from_slice(b.as_raw(), b.width(), b.height())
-    });
+    let long = img.width().max(img.height()).max(1);
+    let side = |n: u32| (n as u64 * px as u64 / long as u64).max(1) as u32;
+    let art = resize(&img, side(img.width()), side(img.height()), FilterType::Triangle);
+    let palette = Palette::of(&resize(&art, 32, 32, FilterType::Triangle));
+    let (w, h) = art.dimensions();
+    let (x0, y0) = ((px - w) / 2, (px - h) / 2);
+    let radius = size.radius().min(w.min(h) as f32 / 2.0);
     // Give Mesa native four-byte texels. Expand the opaque RGB cover on
     // the decoder thread instead of repacking it during the first upload.
     let mut pixels = SharedPixelBuffer::<Rgba8Pixel>::new(px, px);
-    for (out, pixel) in pixels.make_mut_slice().iter_mut().zip(square.pixels()) {
-        *out = Rgba8Pixel::new(pixel[0], pixel[1], pixel[2], 255);
+    let out = pixels.make_mut_slice();
+    for (x, y, p) in art.enumerate_pixels() {
+        let a = corner(x, w, y, h, radius);
+        let c = |v: u8| (v as f32 * a + 0.5) as u8;
+        out[((y0 + y) * px + x0 + x) as usize] = Rgba8Pixel::new(c(p[0]), c(p[1]), c(p[2]), c(255));
     }
-    Decoded { pixels, backdrop, tint }
+    Decoded { pixels, palette }
+}
+
+/// How much of the pixel at `x`, `y` a `w` × `h` picture with round corners
+/// covers.
+fn corner(x: u32, w: u32, y: u32, h: u32, radius: f32) -> f32 {
+    let past = |v: u32, n: u32| {
+        let v = v as f32 + 0.5;
+        (radius - v).max(v - (n as f32 - radius)).max(0.0)
+    };
+    let (dx, dy) = (past(x, w), past(y, h));
+    if dx == 0.0 || dy == 0.0 {
+        return 1.0;
+    }
+    (radius - dx.hypot(dy) + 0.5).clamp(0.0, 1.0)
 }
 
 /// A made-up cover for the demo: two colours from the name, a soft
@@ -274,10 +306,9 @@ mod tests {
     fn large_covers_are_evicted_by_bytes_before_the_count_limit() {
         let mut images = Images::default();
         let pixels = SharedPixelBuffer::new(640, 640);
-        let backdrop = SharedPixelBuffer::new(640, 360);
         let count = PIXEL_BUDGET / bytes(Size::Art);
         for i in 0..=count {
-            let d = Decoded { pixels: pixels.clone(), backdrop: Some(backdrop.clone()), tint: [0; 3] };
+            let d = Decoded { pixels: pixels.clone(), palette: Palette::default() };
             images.finished((i.to_string(), Size::Art), Ok(d));
         }
         assert_eq!(images.done.len(), count);
@@ -285,6 +316,21 @@ mod tests {
         assert_eq!(images.decoded_bytes, count * bytes(Size::Art));
         images.clear();
         assert_eq!(images.decoded_bytes, 0);
+    }
+
+    #[test]
+    fn a_picture_is_whole_with_its_corners_cut() {
+        let at = |d: &Decoded, x: usize, y: usize| d.pixels.as_slice()[y * d.pixels.width() as usize + x];
+        // Red on the left, blue on the right, twice as wide as high.
+        let img = image::RgbImage::from_fn(400, 200, |x, _| if x < 200 { image::Rgb([200, 0, 0]) } else { image::Rgb([0, 0, 200]) });
+        let d = decode(img, Size::Tile);
+        assert_eq!(at(&d, 165, 20).a, 0, "nothing above it");
+        assert!(at(&d, 1, 165).r > 190 && at(&d, 328, 165).b > 190, "both its ends show");
+        let grey = || image::RgbImage::from_pixel(64, 64, image::Rgb([200; 3]));
+        let d = decode(grey(), Size::Art);
+        assert_eq!((at(&d, 0, 0).a, at(&d, 20, 0).a, at(&d, 320, 320).a), (0, 255, 255));
+        let d = decode(grey(), Size::Round);
+        assert_eq!((at(&d, 40, 40).a, at(&d, 165, 2).a), (0, 255), "an artist is a circle");
     }
 
     #[test]
