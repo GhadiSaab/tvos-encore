@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use tvos_encore::audio::{self, SinkCall};
 use tvos_encore::catalog::{self, Item, Kind};
 use tvos_encore::manager::{self, Ask, Config, Manager, Status};
-use tvos_encore::soloist::{Command, Event, Playback};
+use tvos_encore::soloist::{Command, Event, Playback, Position};
 use tvos_encore::spotify::Play;
 use tvos_encore::trace;
 use tvos_encore::turns::{self, Turns};
@@ -39,6 +39,17 @@ pub struct Player {
     /// Music Spotify took for this TV and that hasn't come yet: its song,
     /// and whether the TV was told to take it over.
     awaited: Option<(String, bool)>,
+    /// What played here when music was last asked for: it goes on until the
+    /// music asked for comes, and isn't it.
+    before: Option<Before>,
+}
+
+/// What played on this TV when something else was asked for.
+#[derive(Debug, Clone, PartialEq)]
+struct Before {
+    uri: String,
+    position: Position,
+    playing: bool,
 }
 
 /// What to do about music Spotify took for this TV and that isn't here.
@@ -69,7 +80,32 @@ impl Player {
             seek_to: None,
             asked: None,
             awaited: None,
+            before: None,
         }
+    }
+
+    /// Music is asked for at `now`.
+    fn asks(&mut self, now: f64) {
+        self.asked = Some(now);
+        self.awaited = None;
+        self.before = self.playback.has_track().then(|| Before { uri: self.playing_uri(), position: self.playback.position, playing: self.playback.playing() });
+    }
+
+    /// Whether `song`, asked for `since` ms ago, is what is on this TV, and not
+    /// what was there before.
+    fn came(&self, song: &str, since: f64) -> bool {
+        let p = &self.playback;
+        if !p.has_track() {
+            return false;
+        }
+        let Some(before) = &self.before else { return true };
+        let uri = self.playing_uri();
+        uri == song
+            || uri != before.uri
+            // The same song again (its album was asked for): from the top.
+            || (p.position != before.position && p.position.position_ms <= since)
+            // Paused since: the viewer wants no music any more.
+            || (before.playing && !p.playing())
     }
 
     /// Music asked for that Spotify plays elsewhere, or nowhere: what brings
@@ -78,7 +114,8 @@ impl Player {
         let since = now - self.asked?;
         // Not before TAKE_OVER: Spotify can start it here and move it away
         // within a second.
-        if !self.playback.logged_in || (since >= TAKE_OVER && self.playback.has_track()) {
+        let came = self.awaited.as_ref().is_some_and(|(song, _)| self.came(song, since));
+        if !self.playback.logged_in || (since >= TAKE_OVER && came) {
             self.awaited = None;
         }
         let (_, taken) = self.awaited.as_mut()?;
@@ -550,8 +587,8 @@ impl Encore {
                 },
             );
         }
-        self.player.asked = Some(self.now());
-        self.player.awaited = None;
+        let now = self.now();
+        self.player.asks(now);
         self.open(Page::now_playing());
     }
 
@@ -698,6 +735,51 @@ mod tests {
         let mut p = start();
         p.awaited = None;
         assert_eq!(p.rescue(6_000.0), None);
+    }
+
+    #[test]
+    fn a_song_that_goes_on_is_not_the_one_asked_for() {
+        let event = |p: &mut Player, json: &str| p.playback.apply(Event::parse(json).unwrap());
+        // A song plays here, a minute in, when `song` is asked for.
+        let start = |song: &str| {
+            let mut p = Player::new("TV".into());
+            event(&mut p, r#"{"type":"auth_state","logged_in":true,"is_active":true,"device_name":"TV"}"#);
+            event(&mut p, r#"{"type":"track_changed","item":{"uri":"spotify:track:old"}}"#);
+            event(&mut p, r#"{"type":"playback_changed","status":"playing"}"#);
+            event(&mut p, r#"{"type":"position_sync","position":{"position_ms":60000,"timestamp_ms":1000,"speed":1.0}}"#);
+            p.asks(1_000.0);
+            p.awaited = Some((song.into(), false));
+            p
+        };
+        let alone = |song: &str| Some(Rescue::PlayUri(song.into()));
+        // The old one goes on: the new one is played here, once.
+        let mut p = start("spotify:track:new");
+        assert_eq!(p.rescue(3_500.0), None, "this TV is already the one playing");
+        event(&mut p, r#"{"type":"position_sync","position":{"position_ms":64000,"timestamp_ms":5000,"speed":1.0}}"#);
+        assert_eq!(p.rescue(6_000.0), alone("spotify:track:new"));
+        assert_eq!(p.rescue(7_000.0), None);
+        // The new one came, or another of the album asked for.
+        for (asked, plays) in [("spotify:track:new", "spotify:track:new"), ("spotify:album:a", "spotify:track:first")] {
+            let mut p = start(asked);
+            event(&mut p, &format!(r#"{{"type":"track_changed","item":{{"uri":"{plays}"}}}}"#));
+            assert_eq!(p.rescue(3_500.0), None);
+            assert_eq!(p.rescue(6_000.0), None, "{asked}");
+        }
+        // The same song: it was asked for again, or starts its album again.
+        assert_eq!(start("spotify:track:old").rescue(6_000.0), None);
+        let mut p = start("spotify:album:a");
+        event(&mut p, r#"{"type":"position_sync","position":{"position_ms":0,"timestamp_ms":1500,"speed":1.0}}"#);
+        assert_eq!(p.rescue(6_000.0), None);
+        // Paused while it was awaited: nothing starts any more.
+        let mut p = start("spotify:track:new");
+        event(&mut p, r#"{"type":"playback_changed","status":"paused"}"#);
+        assert_eq!(p.rescue(6_000.0), None);
+        // Something paused when it was asked for isn't it either.
+        let mut p = start("spotify:track:new");
+        event(&mut p, r#"{"type":"playback_changed","status":"paused"}"#);
+        p.asks(1_000.0);
+        p.awaited = Some(("spotify:track:new".into(), false));
+        assert_eq!(p.rescue(6_000.0), alone("spotify:track:new"));
     }
 
     #[test]
