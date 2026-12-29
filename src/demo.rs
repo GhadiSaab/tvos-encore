@@ -256,6 +256,11 @@ pub fn step(e: &mut Encore, name: &str) -> bool {
         }
         // As before, the TV not picked yet.
         "unpaired-demo" => feed(e, r#"{"type": "auth_state", "logged_in": false, "is_active": false, "device_name": "Living room"}"#),
+        // The DJ between two songs of its own.
+        "dj-song-demo" => {
+            step(e, "home-demo");
+            feed(e, &PLAYING.replace("spotify:playlist:evening", crate::music::DJ).replace("Evening Drive", "DJ"));
+        }
         // The DJ talks before its first song.
         "dj-demo" => {
             step(e, "home-demo");

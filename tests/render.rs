@@ -10,6 +10,8 @@ const FOCUS: [u8; 3] = [0xFF, 0xFF, 0xFF];
 /// On the player's play button (its middle is the icon), on the menu's
 /// Records, on the button of an album's page.
 const PLAY: (u32, u32) = (1383, 776);
+/// The same beside the DJ's button.
+const DJ_PLAY: (u32, u32) = (1438, 776);
 const RECORDS: (u32, u32) = (196, 80);
 const PAGE_PLAY: (u32, u32) = (700, 470);
 /// From a record to the menu's Search, and into the settings.
@@ -202,14 +204,31 @@ fn ok_on_what_plays_opens_the_player_and_starts_nothing() {
 fn the_dj_starts_from_the_tv_and_talks_without_a_record() {
     let (p, log) = render("dj", "home-demo up left down ok");
     assert_eq!(asked(&log), ["Activate", r#"PlayUri("spotify:playlist:37i9dQZF1EYkqdzj48dyYq")"#], "{log}");
-    assert!(focused(&p, PLAY), "the player, while the DJ comes");
+    assert!(focused(&p, DJ_PLAY), "the player, while the DJ comes");
     // It plays: OK goes back to it.
     let (p, log) = render("dj-again", "dj-demo back up left down ok");
     assert!(asked(&log).is_empty(), "{log}");
-    assert!(focused(&p, PLAY));
+    assert!(focused(&p, DJ_PLAY));
     // What it says isn't a song to find among the records.
     let saved = walk(&dir().join("data-dj-again")).into_iter().any(|p| p.ends_with("recent-music"));
     assert!(!saved, "the DJ's words were remembered");
+}
+
+#[test]
+fn the_dj_s_button_goes_to_its_next_words() {
+    // Two songs, then it talks: the first press skips up to there. The one
+    // after that, pressed while it looks, is the same one.
+    let song = |n: u8| message(&format!("dj-song-{n}"), &format!(r#"{{"type":"track_changed","item":{{"uri":"spotify:track:{n}"}}}}"#));
+    let words = message("dj-words", r#"{"type":"track_changed","item":{"uri":"spotify:media:words"}}"#);
+    let (one, two, three) = (song(1), song(2), song(3));
+    let (_, log) = render("dj-change", &format!("dj-song-demo left left ok {one} ok {two} {words} {three}"));
+    assert_eq!(asked(&log), ["SkipNext"; 3], "{log}");
+    // Another key: that is what the viewer wants.
+    let (_, log) = render("dj-change-stops", &format!("dj-song-demo left left ok pause {one}"));
+    assert_eq!(asked(&log), ["SkipNext", "Pause"], "{log}");
+    // No shuffle or repeat: the last buttons are the heart and the queue.
+    let (_, log) = render("dj-buttons", "dj-song-demo right right right right right left left ok");
+    assert_eq!(asked(&log), ["SkipNext"], "{log}");
 }
 
 #[test]

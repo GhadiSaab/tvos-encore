@@ -168,7 +168,7 @@ impl Encore {
                 if let Some(Page::NowPlaying { row, col }) = self.nav.pages.last() {
                     let track = TrackView::get(&ui);
                     track.set_row(*row as i32);
-                    track.set_focus(*col as i32);
+                    track.set_focus((*col).min(if self.player.dj_plays() { 5 } else { 6 }) as i32);
                     track.set_resting(self.nav.resting);
                 }
             }
@@ -585,6 +585,7 @@ impl Encore {
         track.set_from(Default::default());
         track.set_explicit(item.explicit);
         track.set_talking(item.uri == crate::music::DJ);
+        track.set_dj(item.uri == crate::music::DJ);
         track.set_playing(true);
         track.set_can_like(false);
         track.set_liked(false);
@@ -614,6 +615,7 @@ impl Encore {
         let ui = self.ui.clone_strong();
         let track = TrackView::get(&ui);
         track.set_talking(self.player.dj_talks());
+        track.set_dj(self.player.dj_plays());
         let p = &self.player.playback;
         let item = p.item.clone().unwrap_or_default();
         track.set_has_track(p.has_track());

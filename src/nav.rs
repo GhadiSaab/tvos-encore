@@ -293,8 +293,32 @@ pub fn page_key(item: &Item) -> String {
 }
 
 /// The player's controls, left to right.
-pub const CONTROLS: usize = 7;
 const PLAY: usize = 2;
+
+/// The player's buttons.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Control {
+    Shuffle,
+    /// The DJ's own: something else.
+    Dj,
+    Prev,
+    Play,
+    Next,
+    Repeat,
+    Like,
+    Queue,
+}
+
+/// They are drawn in this order (ui/stage.slint). Spotify doesn't shuffle or
+/// repeat what its DJ plays.
+fn controls(dj: bool) -> &'static [Control] {
+    use Control::*;
+    if dj {
+        &[Dj, Prev, Play, Next, Like, Queue]
+    } else {
+        &[Shuffle, Prev, Play, Next, Repeat, Like, Queue]
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct DetailPage {
@@ -711,6 +735,10 @@ impl Encore {
         // The cover alone: the first key brings the player back.
         let woke = self.nav.resting;
         self.nav.touch();
+        let on_dj = matches!(self.nav.pages.last(), Some(Page::NowPlaying { row: 1, col: 0 }));
+        if matches!(a, Action::PlayPause | Action::Play | Action::Pause | Action::FastForward | Action::Rewind) || (a == Action::Ok && !on_dj) {
+            self.player.stop_changing();
+        }
         // The media keys, wherever Encore is.
         match a {
             Action::PlayPause => return self.player.play_pause(),
@@ -1055,6 +1083,9 @@ impl Encore {
     fn now_playing_action(&mut self, a: Action) {
         let Some(Page::NowPlaying { row, col }) = self.nav.pages.last_mut() else { return };
         let player = &self.player;
+        let controls = controls(player.dj_plays());
+        // The DJ came or left: there may be fewer.
+        *col = (*col).min(controls.len() - 1);
         match (a, *row) {
             (Action::Back, _) => {
                 self.nav.pages.pop();
@@ -1072,21 +1103,22 @@ impl Encore {
             }
             (Action::Ok, 0) => player.play_pause(),
             (Action::Left, _) => *col = col.saturating_sub(1),
-            (Action::Right, _) => *col = (*col + 1).min(CONTROLS - 1),
+            (Action::Right, _) => *col = (*col + 1).min(controls.len() - 1),
             (Action::Menu, _) => self.open(Page::Queue { focus: 0 }),
-            (Action::Ok, _) => match *col {
-                0 => player.send(Command::SetShuffle(!player.playback.shuffle)),
-                1 => player.send(Command::SkipPrev),
-                PLAY => player.play_pause(),
-                3 => player.send(Command::SkipNext),
-                4 => player.send(Command::SetRepeat(Repeat::parse(&player.playback.repeat).next())),
-                5 => {
+            (Action::Ok, _) => match controls[*col] {
+                Control::Dj => self.change_dj(),
+                Control::Shuffle => player.send(Command::SetShuffle(!player.playback.shuffle)),
+                Control::Prev => player.send(Command::SkipPrev),
+                Control::Play => player.play_pause(),
+                Control::Next => player.send(Command::SkipNext),
+                Control::Repeat => player.send(Command::SetRepeat(Repeat::parse(&player.playback.repeat).next())),
+                Control::Like => {
                     let uri = player.playing_uri();
                     if uri.starts_with("spotify:track:") {
                         self.toggle_saved(&Item { uri, kind: Kind::Track, ..Default::default() });
                     }
                 }
-                _ => self.open(Page::Queue { focus: 0 }),
+                Control::Queue => self.open(Page::Queue { focus: 0 }),
             },
             _ => {}
         }
