@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.8.6] - 2026-12-29
+
 - A song started on the TV no longer plays in another Spotify app with the
   TV's name, where the remote can't stop it.
 - A song chosen while another plays starts even if Spotify leaves the first
