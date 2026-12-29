@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- A song started on the TV no longer plays in another Spotify app with the
+  TV's name, where the remote can't stop it.
+
 ## [0.8.5] - 2026-12-28
 
 - Music started on the TV plays there, not on another TV with the same name.

@@ -478,7 +478,7 @@ impl Api {
     }
 
     /// Start music on the TV's Soloist (found among the viewer's devices by
-    /// its own ID, `device_id`, or by its name) in its context, from
+    /// its own ID, `device_id`, or by its name if that isn't known) in its context, from
     /// `offset`. Err when the TV isn't one of this account's devices, or
     /// can't be told from another: then the caller plays the URI alone
     /// through Soloist.
@@ -490,9 +490,9 @@ impl Api {
             devices.len(),
             devices.iter().filter(|d| d.called(device_name)).count(),
             match (device, device_id) {
-                (None, _) => "not found",
-                (Some(d), Some(id)) if d.id.eq_ignore_ascii_case(id) => "found by its ID",
-                (Some(_), Some(_)) => "found by its name, its ID isn't there",
+                (None, Some(_)) => "not found, its ID isn't there",
+                (None, None) => "not found, its ID isn't known",
+                (Some(_), Some(_)) => "found by its ID",
                 (Some(_), None) => "found by its name, its ID isn't known",
             }
         ));
@@ -1019,25 +1019,20 @@ impl Device {
     }
 }
 
-/// This TV among the account's devices. Its name alone doesn't tell: every
-/// Matte is called the same until it's renamed. So the one with Soloist's own
-/// ID, `id`. Without it there, the only one with the TV's name, unless its ID
-/// looks like Soloist's: then it's another TV's. None: music started
-/// on any of them could play in another room.
+/// This TV among the account's devices: the one with Soloist's own ID, `id`.
+/// Its name doesn't tell: every Matte is called the same until it's renamed,
+/// and the TV it's plugged into can have a Spotify app of that name too. The
+/// name counts only while the ID isn't known, if a single device has it. None:
+/// music started on any of them could play elsewhere, out of the remote's reach.
 fn this_tv<'a>(devices: &'a [Device], name: &str, id: Option<&str>) -> Option<&'a Device> {
-    if let Some(d) = id.and_then(|id| devices.iter().find(|d| d.id.eq_ignore_ascii_case(id))) {
-        return Some(d);
+    if let Some(id) = id {
+        return devices.iter().find(|d| d.id.eq_ignore_ascii_case(id));
     }
     let mut called = devices.iter().filter(|d| d.called(name));
     match (called.next(), called.next()) {
-        (Some(d), None) if !id.is_some_and(|id| alike(id, &d.id)) => Some(d),
+        (Some(d), None) => Some(d),
         _ => None,
     }
-}
-
-/// Whether two IDs are written the same way: as long, dashes in the same places.
-fn alike(a: &str, b: &str) -> bool {
-    a.len() == b.len() && a.bytes().zip(b.bytes()).all(|(a, b)| (a == b'-') == (b == b'-'))
 }
 
 fn join_names<'a>(names: impl Iterator<Item = &'a str>) -> String {
@@ -1069,8 +1064,10 @@ mod tests {
         // The ID isn't known: by the name if it says which, else none.
         assert_eq!(on(&[phone, ours], None).as_deref(), Some(OURS));
         assert_eq!(on(&[phone, other, ours], None), None);
-        // IDs written another way can't be compared: the name again.
-        assert_eq!(on(&[phone, (CAST, "living room tv")], Some(OURS)).as_deref(), Some(CAST));
+        // Nor the TV's own Spotify app, whose ID is written another way: the
+        // song would play behind Encore, and the remote couldn't pause it.
+        assert_eq!(on(&[(CAST, "Living room TV")], Some(OURS)), None);
+        assert_eq!(on(&[(CAST, "Living room TV"), ours], Some(OURS)).as_deref(), Some(OURS));
         assert_eq!(on(&[phone, ("", "Living room TV")], None), None, "one Spotify gives no ID can't be played on");
     }
 
