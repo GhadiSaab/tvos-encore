@@ -96,6 +96,8 @@ export global StatusView {
 export global BrowseView {
     // Someone else has the TV: this section is the account's.
     in property <bool> guest;
+    // And the menu is theirs: without what is the account's.
+    in property <bool> guest-menu;
     // 0 DJ, 1 Records, 2 Mixes, 3 Artists, 4 Library, 5 Search, 6 Settings
     in property <int> tab: 1;
     in property <bool> on-bar;

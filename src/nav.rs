@@ -83,6 +83,16 @@ impl Nav {
         }
     }
 
+    /// A guest came or left: on a section there is for them, and on the menu
+    /// while there's nothing in it.
+    pub fn guest(&mut self, guest: bool) {
+        if guest && self.tab.private() {
+            self.tab = Tab::Records;
+        }
+        self.confirm_forget = false;
+        self.focus_bar();
+    }
+
     fn focus_bar(&mut self) {
         self.on_bar = true;
         self.bar_focus = self.tab as usize;
@@ -115,6 +125,11 @@ pub enum Tab {
 
 impl Tab {
     const ALL: [Tab; 7] = [Tab::Dj, Tab::Records, Tab::Mixes, Tab::Artists, Tab::Library, Tab::Search, Tab::Settings];
+
+    /// The account's own: not in a guest's menu.
+    fn private(self) -> bool {
+        matches!(self, Tab::Mixes | Tab::Artists | Tab::Library | Tab::Search)
+    }
 
     /// One row of records.
     pub fn collection(self) -> bool {
@@ -547,7 +562,7 @@ impl Encore {
         let signed_in = self.account.signed_in();
         let music = &self.music;
         if self.account.guest() {
-            return String::new();
+            return format!("Played by your guest. For your own music, pick “{}” in Spotify on your phone.", self.player.device_name);
         }
         match tab {
             Tab::Records | Tab::Mixes | Tab::Artists | Tab::Library if signed_in && music.loading && !music.catalog.loaded => "Loading your music…".into(),
@@ -886,18 +901,24 @@ impl Encore {
 
     fn bar_action(&mut self, a: Action) {
         let last = if self.player.playback.has_track() { NOW_PLAYING } else { Tab::Settings as usize };
+        let guest = self.account.guest();
         let nav = &mut self.nav;
         nav.bar_focus = nav.bar_focus.min(last);
+        let there = |at: &usize| !guest || !Tab::ALL.get(*at).is_some_and(|t| t.private());
         match a {
-            Action::Left => nav.bar_focus = nav.bar_focus.saturating_sub(1),
-            Action::Right => nav.bar_focus = (nav.bar_focus + 1).min(last),
+            Action::Left => nav.bar_focus = (0..nav.bar_focus).rev().find(there).unwrap_or(nav.bar_focus),
+            Action::Right => nav.bar_focus = (nav.bar_focus + 1..=last).find(there).unwrap_or(nav.bar_focus),
             Action::Down | Action::Ok if nav.bar_focus == NOW_PLAYING => {
                 if a == Action::Ok {
                     self.open(Page::now_playing());
                 }
             }
             Action::Down | Action::Ok => {
-                let has_rows = nav.tab == Tab::Settings || !self.rows(self.nav.tab).is_empty();
+                // A guest's page has nothing to pick: the focus stays in sight.
+                if self.guest_page(self.nav.tab) {
+                    return;
+                }
+                let has_rows = self.nav.tab == Tab::Settings || !self.rows(self.nav.tab).is_empty();
                 if has_rows {
                     self.nav.on_bar = false;
                     if self.nav.tab == Tab::Search && a == Action::Ok && self.music.search.query.is_empty() {

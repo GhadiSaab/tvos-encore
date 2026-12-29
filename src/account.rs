@@ -374,6 +374,7 @@ impl Encore {
         log::info!("encore: {}", if guest { "a guest's account has the TV" } else { "the TV is back with its own account" });
         // The account's pages go with its music.
         self.nav.pages.retain(|p| matches!(p, Page::NowPlaying { .. }));
+        self.nav.guest(guest);
         // What the one before played goes with them.
         self.music.guest = Library::default();
         self.music.touch();

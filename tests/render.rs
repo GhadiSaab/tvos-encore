@@ -235,7 +235,7 @@ fn the_dj_s_button_goes_to_its_next_words() {
 fn a_guest_sees_none_of_the_account_s_music_and_leaves_nothing() {
     // The same record is in front for everyone in the demo's library.
     let (own, _) = render("own-records", "home-demo");
-    let (guest, log) = render("guest", "guest-demo ok");
+    let (guest, log) = render("guest", "guest-demo down ok");
     assert_ne!(load(&own), load(&guest), "the account's records show");
     assert!(asked(&log).is_empty(), "{log}");
     // What they play is theirs: there while they are, kept nowhere.
@@ -243,6 +243,13 @@ fn a_guest_sees_none_of_the_account_s_music_and_leaves_nothing() {
     assert!(focused(&p, PLAY));
     let kept = walk(&dir().join("data-guest-plays")).into_iter().any(|p| p.ends_with("recent-music"));
     assert!(!kept, "a guest's song was remembered");
+    // The menu has no search, library or mixes: after Records, Settings.
+    let (p, _) = render("guest-menu", "guest-demo right");
+    let (same, _) = render("guest-menu-end", "guest-demo right right right ok up");
+    assert_eq!(load(&p), load(&same));
+    let (dj, log) = render("guest-menu-dj", "guest-demo right left left down ok");
+    assert_eq!(asked(&log).len(), 2, "the DJ is there for them: {log}");
+    assert!(focused(&dj, DJ_PLAY));
     // The heart is the account's: it does nothing, and doesn't sign in.
     let (p, _) = render("guest-likes", "guest-plays-demo right right right ok left left left");
     assert!(focused(&p, PLAY), "still the player");

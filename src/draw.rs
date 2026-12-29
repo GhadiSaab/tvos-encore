@@ -286,6 +286,7 @@ impl Encore {
         browse.set_bar_focus(self.nav.bar_focus.min(if self.player.playback.has_track() { NOW_PLAYING } else { Tab::Settings as usize }) as i32);
         let guest = self.guest_page(self.nav.tab);
         browse.set_guest(guest);
+        browse.set_guest_menu(self.account.guest());
         if self.nav.tab.collection() || self.nav.tab == Tab::Dj || guest {
             return self.draw_collection();
         }
@@ -405,7 +406,7 @@ impl Encore {
         }
         self.view.records.sync(cards);
         browse.set_col_focus(focus as i32);
-        browse.set_note(self.rows_note(tab).into());
+        browse.set_note(if self.guest_page(tab) { Default::default() } else { self.rows_note(tab).into() });
         browse.set_dj_button(if !self.player.playback.logged_in {
             "Pick this TV on your phone first".into()
         } else if self.player.dj_plays() {

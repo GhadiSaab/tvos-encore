@@ -700,12 +700,21 @@ export component StageScreen inherits Rectangle {
             x: 120px;
             y: 50px;
             height: 60px;
-            spacing: 46px;
-            for word[i] in ["DJ", "Records", "Mixes", "Artists", "Library", "Search", ""]: MenuWord {
-                label: word;
-                icon: Icons.gear;
-                current: BrowseView.tab == i;
-                focused: BrowseView.on-bar && BrowseView.bar-focus == i;
+            for word[i] in ["DJ", "Records", "Mixes", "Artists", "Library", "Search", ""]: Rectangle {
+                // With a guest the account's words fold away.
+                property <float> there: BrowseView.guest-menu && i >= 2 && i <= 5 ? 0 : 1;
+                animate there { duration: Glide.time * 0.7; easing: Glide.ease; }
+                width: (w.width + 46px) * self.there;
+                w := MenuWord {
+                    x: 0;
+                    y: 0;
+                    visible: parent.there > 0;
+                    opacity: parent.there;
+                    label: word;
+                    icon: Icons.gear;
+                    current: BrowseView.tab == i;
+                    focused: BrowseView.on-bar && BrowseView.bar-focus == i;
+                }
             }
         }
         if TrackView.has-track: NowPlayingPill {
