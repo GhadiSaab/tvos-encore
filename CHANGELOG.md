@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.8.7] - 2026-12-29
+
 - A new look: your music is a collection of records. The one in front is big,
   half out of its sleeve, in the colours of its cover. OK plays it where it is,
   Down opens its songs.
