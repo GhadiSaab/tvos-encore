@@ -1,0 +1,736 @@
+// The stage: the menu, the section under it, and the player.
+//
+// Records, Mixes and Artists are a collection: the record focused is big,
+// half out of its sleeve, its name across the screen, the next ones beside
+// it. OK plays it where it is: the same record moves over a little, the
+// rest leaves and the player's words come in. Left alone for a while, the
+// cover takes the middle of the screen.
+//
+// Places are plain functions of how far a record is from the focus, so a
+// key press changes one number and everything slides to its new place.
+
+import { Theme, Icons } from "@matte/theme.slint";
+import { Icon } from "@matte/components.slint";
+import { Card, BrowseView, TrackView, Glyphs, Ui, Shapes, Glide } from "types.slint";
+import { Control, Heading, MenuWord, NowPlayingPill, SpotifyLogo } from "pieces.slint";
+import { RowsSection, SettingsSection } from "browse.slint";
+
+// The soft shadow round a picture: only what shows of it, in four strips.
+// A big see-through picture under another is most of what it costs to draw.
+component Shadow {
+    in property <image> source;
+    // The picture's size; the shadow goes a fifth of it past each side, a
+    // little lower than it.
+    in property <length> size;
+    // How much of the picture's edge to draw under: its corners are round.
+    in property <float> under: 0.02;
+    // Its left side stops this far, at the picture beside it: nothing goes
+    // over a cover.
+    in property <length> room: root.size;
+    // In whole pixels: between two, a line shows where the strips meet.
+    property <length> all: round(root.size / 1px * 1.4) * 1px;
+    property <length> left: round(root.size / 1px * -0.2) * 1px;
+    property <length> top: round(root.size / 1px * -0.15) * 1px;
+    property <length> above: round(root.size / 1px * (0.15 + root.under)) * 1px;
+    property <length> below: round(root.size / 1px * (0.25 + root.under)) * 1px;
+    property <length> side: round(root.size / 1px * (0.2 + root.under)) * 1px;
+    property <length> cut: max(0px, -root.left - root.room);
+    // The source is 192 px wide.
+    property <float> px: 192 / (root.all / 1px);
+    Image {
+        x: root.left;
+        y: root.top;
+        width: root.all;
+        height: root.above;
+        source: root.source;
+        source-clip-height: root.above / 1px * root.px;
+        image-fit: fill;
+    }
+    Image {
+        x: root.left;
+        y: root.top + root.all - root.below;
+        width: root.all;
+        height: root.below;
+        source: root.source;
+        source-clip-y: 192 - self.source-clip-height;
+        source-clip-height: root.below / 1px * root.px;
+        image-fit: fill;
+    }
+    for right in [false, true]: Image {
+        x: right ? root.left + root.all - root.side : root.left + root.cut;
+        y: root.top + root.above;
+        width: right ? root.side : root.side - root.cut;
+        height: root.all - root.above - root.below;
+        source: root.source;
+        source-clip-x: right ? 192 - self.source-clip-width : root.cut / 1px * root.px;
+        source-clip-width: self.width / 1px * root.px;
+        source-clip-y: root.above / 1px * root.px;
+        source-clip-height: self.height / 1px * root.px;
+        image-fit: fill;
+    }
+}
+
+// A record: its sleeve, whole, and the vinyl that slides out of it.
+component Record {
+    in property <Card> card;
+    in property <bool> has-picture;
+    in property <image> picture;
+    in property <length> size;
+    // The vinyl shows.
+    in property <bool> out;
+    in property <bool> turning;
+    // Between it and the one on its left.
+    in property <length> room: root.size;
+    property <bool> circle: root.card.kind == 1;
+    width: root.size;
+    height: root.size;
+
+    property <float> slide: root.out && !root.circle && root.card.kind != 3 ? 1 : 0;
+    animate slide { duration: Glide.time * 1.2; easing: Glide.ease; }
+    if root.slide > 0.01: Rectangle {
+        x: root.size * (0.025 + 0.536 * root.slide);
+        y: root.size * 0.025;
+        width: root.size * 0.95;
+        height: self.width;
+        // Only what is out of the sleeve (which covers it 2 % further); its
+        // shadow is in the picture, 640 px for 1.12 times the disc.
+        Image {
+            property <length> all: parent.width * 1.12;
+            property <length> hidden: max(0px, root.size * 0.98 - parent.x + parent.width * 0.06);
+            x: -parent.width * 0.06 + self.hidden;
+            y: -parent.width * 0.06;
+            width: self.all - self.hidden;
+            height: self.all;
+            source: Shapes.vinyl;
+            source-clip-x: self.hidden / self.all * 640;
+            source-clip-width: 640 - self.source-clip-x;
+            image-fit: fill;
+        }
+        Rectangle {
+            width: parent.width * 0.36;
+            height: self.width;
+            border-radius: self.width / 2;
+            background: root.card.color;
+        }
+        Image {
+            x: (parent.width - self.width) / 2;
+            y: self.x;
+            width: parent.width * 0.362;
+            height: self.width;
+            source: Shapes.label;
+            image-fit: fill;
+            transform-rotation: root.turning ? Ui.turn * 1deg : 0deg;
+        }
+    }
+    Shadow {
+        x: 0;
+        y: 0;
+        size: root.size;
+        room: root.room;
+        source: root.circle ? Shapes.shadow-round : Shapes.shadow;
+        // A circle leaves its corners.
+        under: root.circle ? 0.15 : 0.02;
+    }
+    if !root.has-picture: Rectangle {
+        border-radius: root.circle ? self.width / 2 : root.size * 0.0143;
+        background: root.card.color;
+        if root.card.kind != 3: Text {
+            text: root.card.mono;
+            color: #FFFFFFE0;
+            font-size: root.size * 0.3;
+            font-weight: 800;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        // Something to do, not music.
+        if root.card.kind == 3: Icon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            data: Icons.phone;
+            size: root.size * 0.4;
+            color: white;
+        }
+    }
+    if root.has-picture: Image {
+        width: 100%;
+        height: 100%;
+        source: root.picture;
+        image-fit: fill;
+    }
+}
+
+// The DJ: three lights turning over one another.
+component Orb {
+    in property <length> size;
+    width: root.size;
+    height: root.size;
+    Image {
+        width: 100%;
+        height: 100%;
+        source: Shapes.dj-1;
+        transform-rotation: Ui.phase * 33deg;
+    }
+    Image {
+        x: root.size * 0.05;
+        y: self.x;
+        width: root.size * 0.9;
+        height: self.width;
+        source: Shapes.dj-2;
+        transform-rotation: Ui.phase * -45deg;
+        opacity: 0.8;
+    }
+    Image {
+        x: root.size * 0.13;
+        y: self.x;
+        width: root.size * 0.74;
+        height: self.width;
+        source: Shapes.dj-3;
+        transform-rotation: Ui.phase * 26deg;
+        opacity: 0.75;
+    }
+}
+
+// The DJ's button in the player: its light, small. Pressed, the big one
+// comes out of it.
+component DjButton {
+    in property <bool> focused;
+    property <float> f: root.focused ? 1 : 0;
+    animate f { duration: Theme.focus-move * 1.5; easing: Glide.ease; }
+    property <length> size: 104px + 28px * root.f;
+    width: 104px;
+    height: 104px;
+    // Dark glass, so that the light glows on any cover's colours.
+    Rectangle {
+        width: root.size;
+        height: root.size;
+        border-radius: self.width / 2;
+        background: #00000066;
+        border-width: 4px * root.f;
+        border-color: white;
+    }
+    Orb {
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        size: root.size * 0.94;
+    }
+    Text {
+        x: 0;
+        y: 128px;
+        text: "Change the mood";
+        color: white.with-alpha(0.9 * root.f);
+        font-size: 26px;
+        font-weight: 600;
+    }
+}
+
+component DjSection {
+    Text {
+        x: 104px;
+        y: 200px;
+        text: "DJ";
+        color: white;
+        font-size: 400px;
+        font-weight: 800;
+        letter-spacing: -28px;
+    }
+    Text {
+        x: 122px;
+        y: 670px;
+        width: 780px;
+        text: BrowseView.records.length > 0 ? BrowseView.records[0].subtitle : "";
+        color: #FFFFFFE6;
+        font-size: 38px;
+        font-weight: 500;
+        wrap: word-wrap;
+    }
+    Rectangle {
+        property <bool> f: !BrowseView.on-bar;
+        property <length> grow: self.f ? 5px : 0px;
+        animate grow { duration: Theme.focus-move; easing: Theme.ease; }
+        x: 122px - self.grow;
+        y: 860px - self.grow;
+        width: go.preferred-width + 116px + 2 * self.grow;
+        height: 86px + 2 * self.grow;
+        border-radius: self.height / 2;
+        background: self.f ? Theme.focus : #FFFFFF2E;
+        go := Text {
+            text: BrowseView.dj-button;
+            color: parent.f ? Theme.ground : white;
+            font-size: 32px;
+            font-weight: 700;
+        }
+    }
+}
+
+// Someone else's phone has the TV: a record without a cover, theirs to fill.
+component GuestSection {
+    Text {
+        x: 110px;
+        y: 250px;
+        text: "Guest";
+        color: white;
+        font-size: 270px;
+        font-weight: 800;
+        letter-spacing: -14px;
+    }
+    Text {
+        x: 122px;
+        y: 620px;
+        width: 760px;
+        text: BrowseView.records.length > 0 ? BrowseView.records[0].subtitle : "";
+        color: #FFFFFFE6;
+        font-size: 36px;
+        font-weight: 500;
+        wrap: word-wrap;
+    }
+    sleeve := Record {
+        x: 1000px;
+        y: 250px;
+        size: 540px;
+        card: { color: TrackView.has-track ? TrackView.color : #3A3A46 };
+        out: true;
+        turning: TrackView.playing;
+    }
+    Icon {
+        x: sleeve.x + (sleeve.size - self.width) / 2;
+        y: sleeve.y + (sleeve.size - self.height) / 2;
+        data: Glyphs.person;
+        size: 200px;
+        color: #FFFFFFD9;
+    }
+}
+
+// What plays, beside its record.
+component PlayerWords {
+    width: 634px;
+    VerticalLayout {
+        y: 170px;
+        height: 420px;
+        spacing: 10px;
+        alignment: end;
+        Text {
+            text: TrackView.from;
+            color: #FFFFFFB3;
+            font-size: 20px;
+            font-weight: 700;
+            letter-spacing: 1.2px;
+            overflow: elide;
+        }
+        Heading {
+            text: TrackView.title;
+            color: white;
+            font-size: TrackView.title.character-count > 40 ? 46px : TrackView.title.character-count > 18 ? 64px : 88px;
+            font-weight: 800;
+            letter-spacing: -self.font-size * 0.03;
+            // Three lines, then an ellipsis. (A layout gives wrapped text all
+            // its lines, whatever its max-height.)
+            height: min(self.preferred-height, self.font-size * 3.7);
+            overflow: elide;
+        }
+        HorizontalLayout {
+            spacing: 14px;
+            if TrackView.explicit: VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 28px;
+                    height: 28px;
+                    border-radius: 6px;
+                    background: #FFFFFFB3;
+                    Text {
+                        text: "E";
+                        color: #111111;
+                        font-size: 18px;
+                        font-weight: 800;
+                    }
+                }
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: TrackView.by;
+                color: white;
+                font-size: 36px;
+                font-weight: 600;
+                overflow: elide;
+            }
+        }
+        Text {
+            text: TrackView.album;
+            color: #FFFFFFB3;
+            font-size: 27px;
+            overflow: elide;
+        }
+    }
+    // Where it is: Up to here, then Left and Right seek.
+    seek := Rectangle {
+        property <bool> f: TrackView.row == 0;
+        y: 618px;
+        height: 50px;
+        Rectangle {
+            y: (parent.height - self.height) / 2;
+            height: seek.f ? 14px : 8px;
+            border-radius: self.height / 2;
+            background: #FFFFFF47;
+            animate height { duration: Theme.focus-move; easing: Theme.ease; }
+            Rectangle {
+                x: 0;
+                width: parent.width * clamp(TrackView.progress, 0, 1);
+                height: parent.height;
+                border-radius: parent.border-radius;
+                background: white;
+            }
+        }
+        if seek.f: Rectangle {
+            x: seek.width * clamp(TrackView.progress, 0, 1) - 14px;
+            y: (seek.height - 28px) / 2;
+            width: 28px;
+            height: 28px;
+            border-radius: 14px;
+            background: white;
+        }
+    }
+    Text {
+        x: 0;
+        y: 668px;
+        text: TrackView.elapsed;
+        color: #FFFFFFCC;
+        font-size: 22px;
+    }
+    Text {
+        x: root.width - self.width;
+        y: 668px;
+        text: TrackView.remaining;
+        color: #FFFFFFCC;
+        font-size: 22px;
+    }
+    HorizontalLayout {
+        y: 724px;
+        width: 634px;
+        alignment: space-between;
+        // In the order of src/nav.rs's controls.
+        for c[i] in TrackView.dj ? [
+            { icon: "", filled: false, toggle: false, on: false, badge: "", size: 104px },
+            { icon: Glyphs.prev, filled: true, toggle: false, on: false, badge: "", size: 72px },
+            { icon: TrackView.playing ? Icons.pause : Icons.play, filled: true, toggle: false, on: false, badge: "", size: 104px },
+            { icon: Glyphs.next, filled: true, toggle: false, on: false, badge: "", size: 72px },
+            { icon: Glyphs.heart, filled: TrackView.liked, toggle: !TrackView.can-like, on: false, badge: "", size: 72px },
+            { icon: Glyphs.queue, filled: false, toggle: false, on: false, badge: "", size: 72px },
+        ] : [
+            { icon: Glyphs.shuffle, filled: false, toggle: true, on: TrackView.shuffle, badge: "", size: 72px },
+            { icon: Glyphs.prev, filled: true, toggle: false, on: false, badge: "", size: 72px },
+            { icon: TrackView.playing ? Icons.pause : Icons.play, filled: true, toggle: false, on: false, badge: "", size: 104px },
+            { icon: Glyphs.next, filled: true, toggle: false, on: false, badge: "", size: 72px },
+            { icon: Glyphs.repeat, filled: false, toggle: true, on: TrackView.repeat > 0, badge: TrackView.repeat == 2 ? "1" : "", size: 72px },
+            { icon: Glyphs.heart, filled: TrackView.liked, toggle: !TrackView.can-like, on: false, badge: "", size: 72px },
+            { icon: Glyphs.queue, filled: false, toggle: false, on: false, badge: "", size: 72px },
+        ]: Control {
+            y: (104px - self.size) / 2;
+            size: c.size;
+            icon: c.icon;
+            filled: c.filled;
+            toggle: c.toggle;
+            on: c.on;
+            badge: c.badge;
+            // The DJ's own is its light, under the row.
+            visible: c.icon != "";
+            focused: TrackView.row == 1 && TrackView.focus == i;
+        }
+    }
+    if TrackView.dj: DjButton {
+        x: 0;
+        y: 724px;
+        focused: TrackView.row == 1 && TrackView.focus == 0;
+    }
+    if TrackView.warning != "": HorizontalLayout {
+        y: 880px;
+        spacing: 14px;
+        VerticalLayout {
+            alignment: start;
+            Icon {
+                data: Icons.alert;
+                color: Theme.warning;
+            }
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: TrackView.warning;
+            color: white;
+            font-size: 22px;
+            wrap: word-wrap;
+        }
+    }
+}
+
+// The name of the record in front, across the screen.
+component RecordName {
+    in property <Card> card;
+    // Fading in and out, it moves a little, the way the records do.
+    in property <float> shown;
+    in property <bool> from-left;
+    property <length> shift: (1 - root.shown) * (root.from-left ? -60px : 60px);
+    // At its full size, to know how wide it is.
+    full := Text {
+        visible: false;
+        text: root.card.title;
+        font-size: 168px;
+        font-weight: 800;
+        letter-spacing: -7px;
+    }
+    name := Text {
+        x: 114px + root.shift;
+        y: 776px;
+        width: 1700px;
+        height: 190px;
+        text: root.card.title;
+        color: white.with-alpha(root.shown);
+        font-size: clamp(168px * (1690px / max(1px, full.preferred-width)), 60px, 168px);
+        font-weight: 800;
+        letter-spacing: -self.font-size * 0.042;
+        vertical-alignment: bottom;
+        overflow: elide;
+    }
+    Text {
+        x: 122px + root.shift;
+        y: 974px;
+        width: 1440px;
+        text: root.card.subtitle;
+        color: white.with-alpha(0.86 * root.shown);
+        font-size: 34px;
+        font-weight: 500;
+        overflow: elide;
+    }
+    if root.card.has-songs && !BrowseView.on-bar: Text {
+        x: 1824px - 40px - self.width;
+        y: 984px;
+        text: "Songs";
+        color: white.with-alpha(0.7 * root.shown);
+        font-size: 24px;
+        font-weight: 600;
+    }
+    if root.card.has-songs && !BrowseView.on-bar: Icon {
+        x: 1824px - self.width;
+        y: 986px;
+        data: Icons.chevron-down;
+        size: 28px;
+        color: white.with-alpha(0.7 * root.shown);
+    }
+}
+
+export component StageScreen inherits Rectangle {
+    // The player is open.
+    in property <bool> player;
+    property <bool> resting: root.player && TrackView.resting;
+    property <bool> collection: BrowseView.tab >= 1 && BrowseView.tab <= 3 && !BrowseView.guest;
+    property <bool> scrolled: BrowseView.tab >= 4 && BrowseView.tab <= 5 && !BrowseView.on-bar && BrowseView.scroll > 0;
+    // The player's cover: beside the words, then alone in the middle.
+    property <length> cover-x: root.resting ? 580px : 120px;
+    property <length> cover-y: root.resting ? 96px : 204px;
+    property <length> cover-size: root.resting ? 760px : 672px;
+
+    // -- The collection
+    if root.collection: Rectangle {
+        for card[i] in BrowseView.records: slot := Rectangle {
+            property <int> k: i - BrowseView.col-focus;
+            property <bool> front: self.k == 0;
+            // The focused record is the player's, while it shows.
+            property <bool> plays: self.front && root.player && BrowseView.hands-over;
+            property <bool> leaves: root.player && !self.plays;
+            property <length> size: self.plays ? root.cover-size : self.front ? 560px : 308px;
+            x: self.plays ? root.cover-x
+                : self.front ? (self.leaves ? -1200px : 120px)
+                : self.k > 0 ? 1090px + (self.k - 1) * 344px + (self.leaves ? 1100px : 0px)
+                : -460px + (self.k + 1) * 344px;
+            y: self.plays ? root.cover-y : self.front ? 196px : 448px;
+            width: self.size;
+            height: self.size;
+            animate x, y, size { duration: BrowseView.still ? 0ms : Glide.time; easing: Glide.ease; }
+
+            if self.k >= -2 && self.k <= 5: Record {
+                visible: slot.x < root.width + 100px && slot.x + slot.size > -100px;
+                card: card;
+                size: slot.size;
+                has-picture: slot.plays ? TrackView.has-cover : card.has-big || card.has-picture;
+                picture: slot.plays ? TrackView.cover : card.has-big ? card.big : card.picture;
+                out: slot.front && !root.resting && !slot.leaves;
+                turning: slot.front;
+                room: slot.k >= 2 ? 36px : slot.size;
+            }
+        }
+        // Their names: the one leaving fades as the next comes in.
+        for card[i] in BrowseView.records: Rectangle {
+            property <int> k: i - BrowseView.col-focus;
+            property <float> shown: self.k == 0 && !root.player ? 1 : 0;
+            animate shown { duration: BrowseView.still ? 0ms : Glide.time * 0.45; easing: ease-out; }
+            if self.shown > 0.01: RecordName {
+                x: 0;
+                y: 0;
+                width: 100%;
+                height: 100%;
+                card: card;
+                shown: parent.shown;
+                from-left: parent.k < 0;
+            }
+        }
+    }
+    if root.collection && BrowseView.note != "" && !root.player: Text {
+        x: 122px;
+        y: BrowseView.records.length > 0 ? 126px : 480px;
+        width: 1400px;
+        text: BrowseView.note;
+        color: #FFFFFFD9;
+        font-size: BrowseView.records.length > 0 ? 24px : 40px;
+        font-weight: 500;
+        wrap: word-wrap;
+    }
+
+    // -- The other sections
+    if BrowseView.tab == 0 && !root.player: DjSection {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+    }
+    if BrowseView.guest && !root.player: GuestSection {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+    }
+    if (BrowseView.tab == 4 || BrowseView.tab == 5) && !BrowseView.guest && !root.player: RowsSection {
+        width: 100%;
+        height: 100%;
+    }
+    if BrowseView.tab == 6 && !root.player: SettingsSection {
+        width: 100%;
+        height: 100%;
+    }
+
+    // -- The player
+    // What it plays came from elsewhere: it brings its own record.
+    own := Rectangle {
+        property <bool> here: root.player && !BrowseView.hands-over && !TrackView.talking;
+        x: self.here ? root.cover-x : -1300px;
+        y: root.cover-y;
+        property <length> size: root.cover-size;
+        width: self.size;
+        height: self.size;
+        animate x, y, size { duration: Glide.time; easing: Glide.ease; }
+        if self.x > -1290px: Record {
+            card: { color: TrackView.color, mono: TrackView.title.is-empty ? "" : "♪" };
+            size: own.size;
+            has-picture: TrackView.has-cover;
+            picture: TrackView.cover;
+            out: own.here && !root.resting;
+            turning: true;
+        }
+    }
+    orb := Rectangle {
+        property <bool> speaks: root.player && TrackView.talking;
+        property <bool> here: self.speaks || (!root.player && BrowseView.tab == 0);
+        // Between its words it's in its button.
+        property <bool> in-button: root.player && TrackView.dj && !self.speaks;
+        property <length> size: self.in-button ? 100px : !self.speaks ? 740px : root.resting ? 800px : 780px;
+        x: self.in-button ? 1192px : !self.here ? 2000px : !self.speaks ? 1050px : root.resting ? 560px : 130px;
+        y: self.in-button ? 726px : !self.speaks ? 190px : root.resting ? 70px : 140px;
+        width: self.size;
+        height: self.size;
+        animate x, y, size { duration: Glide.time * 1.3; easing: Glide.ease; }
+        if self.x < 1990px && self.size > 101px: Orb {
+            size: orb.size;
+        }
+    }
+    words := Rectangle {
+        property <float> shown: root.player && !root.resting ? 1 : 0;
+        animate shown { duration: Glide.time; easing: Glide.ease; }
+        x: 1190px + (1 - self.shown) * 740px;
+        width: 634px;
+        height: 100%;
+        if self.shown > 0: PlayerWords {
+            x: 0;
+            y: 0;
+            height: 100%;
+        }
+    }
+    // Nobody at the remote: the cover, what it is, how far.
+    if root.resting: Rectangle {
+        Text {
+            x: 160px;
+            y: 892px;
+            width: 1600px;
+            text: TrackView.title;
+            color: white;
+            font-size: 54px;
+            font-weight: 800;
+            letter-spacing: -1.4px;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+        Text {
+            x: 160px;
+            y: 960px;
+            width: 1600px;
+            text: TrackView.by;
+            color: #FFFFFFCC;
+            font-size: 32px;
+            font-weight: 500;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+        Rectangle {
+            x: 580px;
+            y: 1022px;
+            width: 760px;
+            height: 4px;
+            border-radius: 2px;
+            background: #FFFFFF47;
+            Rectangle {
+                x: 0;
+                width: parent.width * clamp(TrackView.progress, 0, 1);
+                border-radius: 2px;
+                background: white;
+            }
+        }
+    }
+
+    // -- The menu, over all of it
+    menu := Rectangle {
+        y: root.player || root.scrolled ? -150px : 0px;
+        height: 140px;
+        animate y { duration: root.scrolled ? Theme.row-scroll : Glide.time * 0.7; easing: Theme.ease; }
+        HorizontalLayout {
+            x: 120px;
+            y: 50px;
+            height: 60px;
+            for word[i] in ["DJ", "Records", "Mixes", "Artists", "Library", "Search", ""]: Rectangle {
+                // With a guest the account's words fold away.
+                property <float> there: BrowseView.guest-menu && i >= 2 && i <= 5 ? 0 : 1;
+                animate there { duration: Glide.time * 0.7; easing: Glide.ease; }
+                width: (w.width + 46px) * self.there;
+                w := MenuWord {
+                    x: 0;
+                    y: 0;
+                    visible: parent.there > 0;
+                    opacity: parent.there;
+                    label: word;
+                    icon: Icons.gear;
+                    current: BrowseView.tab == i;
+                    focused: BrowseView.on-bar && BrowseView.bar-focus == i;
+                }
+            }
+        }
+        if TrackView.has-track: NowPlayingPill {
+            x: logo.x - 36px - self.width;
+            y: 48px;
+            focused: BrowseView.on-bar && BrowseView.bar-focus == 7;
+            playing: TrackView.playing;
+            title: TrackView.title;
+            by: TrackView.by;
+            has-cover: TrackView.has-cover;
+            cover: TrackView.cover;
+        }
+    }
+    logo := SpotifyLogo {
+        x: root.width - 96px - self.width;
+        y: root.scrolled ? -120px : 58px;
+        animate y { duration: Theme.row-scroll; easing: Theme.ease; }
+    }
+}

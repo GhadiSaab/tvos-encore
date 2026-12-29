@@ -1,19 +1,14 @@
-// Browse: a tab bar over rows of music (Home, Search, Library) or the
-// settings. The rows scroll under the bar, which slides away; each shelf
-// scrolls to keep its focus a tile in from either edge.
+// The sections made of rows, under the menu: Library and Search, and the
+// settings. The rows scroll over where the menu was, which slides away;
+// each shelf scrolls to keep its focus a tile in from either edge.
 
 import { Theme, Icons } from "@matte/theme.slint";
 import { Icon, ListRow } from "@matte/components.slint";
-import { BrowseView, TrackView, Glyphs, Layout } from "types.slint";
-import { Tile, Chip, TabLabel, NowPlayingPill } from "pieces.slint";
+import { BrowseView, Glyphs, Layout } from "types.slint";
+import { Tile, Chip } from "pieces.slint";
 
-export component BrowseScreen inherits Rectangle {
-    property <bool> bar-shown: BrowseView.on-bar || BrowseView.scroll == 0;
-    property <length> bar-y: self.bar-shown ? 0px : -140px;
-    animate bar-y { duration: Theme.row-scroll; easing: Theme.ease; }
-
-    // The rows.
-    if BrowseView.tab != 3: Rectangle {
+export component RowsSection inherits Rectangle {
+    Rectangle {
         property <length> top: Layout.rows-top - BrowseView.scroll;
         animate top { duration: Theme.row-scroll; easing: Theme.ease; }
         for row[r] in BrowseView.rows: Rectangle {
@@ -58,9 +53,7 @@ export component BrowseScreen inherits Rectangle {
                 width: 1728px + 2 * self.grow;
                 height: 76px + 2 * self.grow;
                 border-radius: self.height / 2;
-                background: self.f ? Theme.focus : Theme.surface-1;
-                border-width: self.f ? 0px : 2px;
-                border-color: Theme.line;
+                background: self.f ? Theme.focus : #FFFFFF1F;
                 drop-shadow-offset-y: self.f ? 12px : 0px;
                 drop-shadow-blur: self.f ? 30px : 0px;
                 drop-shadow-color: #00000080;
@@ -69,14 +62,14 @@ export component BrowseScreen inherits Rectangle {
                     y: (parent.height - self.height) / 2;
                     data: Icons.search;
                     size: 28px;
-                    color: parent.f ? Theme.ground : Theme.text-3;
+                    color: parent.f ? Theme.ground : #FFFFFFB3;
                 }
                 Text {
                     x: 80px;
                     y: (parent.height - self.height) / 2;
                     width: parent.width - 80px - hint.width - 56px;
                     text: row.title;
-                    color: parent.f ? (parent.typed ? Theme.ground : Theme.on-focus-2) : (parent.typed ? Theme.text : Theme.text-3);
+                    color: parent.f ? (parent.typed ? Theme.ground : Theme.on-focus-2) : (parent.typed ? Theme.text : #FFFFFFB3);
                     font-size: 28px;
                     font-weight: parent.typed ? 600 : 400;
                     overflow: elide;
@@ -166,25 +159,19 @@ export component BrowseScreen inherits Rectangle {
             y: parent.top + (BrowseView.rows.length > 0 ? BrowseView.rows[BrowseView.rows.length - 1].y + (BrowseView.rows[BrowseView.rows.length - 1].kind == 0 ? 480px : BrowseView.rows[BrowseView.rows.length - 1].kind == 3 ? 212px : 140px) : 40px);
             width: 1300px;
             text: BrowseView.note;
-            color: Theme.text-2;
+            color: #FFFFFFCC;
             font-size: 28px;
             wrap: word-wrap;
         }
     }
 
-    // Settings.
-    if BrowseView.tab == 3: Rectangle {
-        Text {
-            x: 96px;
-            y: 160px;
-            text: "Settings";
-            color: Theme.text;
-            font-size: 56px;
-            font-weight: 700;
-        }
+}
+
+export component SettingsSection inherits Rectangle {
+    Rectangle {
         VerticalLayout {
             x: 96px;
-            y: 260px;
+            y: 200px;
             width: 980px;
             spacing: 16px;
             alignment: start;
@@ -200,80 +187,20 @@ export component BrowseScreen inherits Rectangle {
         }
         Rectangle {
             x: 1200px;
-            y: 260px;
+            y: 200px;
             width: 624px;
             height: about-text.preferred-height + 64px;
             border-radius: Theme.radius-panel;
-            background: Theme.surface-1;
-            border-width: 2px;
-            border-color: Theme.line;
+            background: #0000004D;
             about-text := Text {
                 x: 32px;
                 y: 32px;
                 width: parent.width - 64px;
                 text: BrowseView.about;
-                color: Theme.text-2;
+                color: #FFFFFFCC;
                 font-size: 24px;
                 wrap: word-wrap;
             }
-        }
-    }
-
-    // The bar, over the rows: it slides away as they scroll.
-    Rectangle {
-        y: parent.bar-y;
-        height: 140px;
-        background: @linear-gradient(180deg, #0B0D10 0%, #0B0D10E6 70%, #0B0D1000 100%);
-        Rectangle {
-            x: 96px;
-            y: 44px;
-            width: 48px;
-            height: 48px;
-            border-radius: 12px;
-            background: #1DB954;
-            Icon {
-                x: 10px;
-                y: 10px;
-                data: Icons.music;
-                size: 28px;
-                color: white;
-            }
-        }
-        HorizontalLayout {
-            x: (root.width - self.preferred-width) / 2;
-            y: 38px;
-            height: 60px;
-            spacing: 8px;
-            TabLabel {
-                label: "Home";
-                current: BrowseView.tab == 0;
-                focused: BrowseView.on-bar && BrowseView.bar-focus == 0;
-            }
-            TabLabel {
-                label: "Search";
-                current: BrowseView.tab == 1;
-                focused: BrowseView.on-bar && BrowseView.bar-focus == 1;
-            }
-            TabLabel {
-                label: "Library";
-                current: BrowseView.tab == 2;
-                focused: BrowseView.on-bar && BrowseView.bar-focus == 2;
-            }
-            TabLabel {
-                icon: Icons.gear;
-                current: BrowseView.tab == 3;
-                focused: BrowseView.on-bar && BrowseView.bar-focus == 3;
-            }
-        }
-        if TrackView.has-track: NowPlayingPill {
-            x: root.width - 96px - self.width;
-            y: 36px;
-            focused: BrowseView.on-bar && BrowseView.bar-focus == 4;
-            playing: TrackView.playing;
-            title: TrackView.title;
-            by: TrackView.by;
-            has-cover: TrackView.has-cover;
-            cover: TrackView.cover;
         }
     }
 }

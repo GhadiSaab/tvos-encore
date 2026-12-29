@@ -1,0 +1,91 @@
+// Up Next: what plays on the left, what comes after it.
+
+import { Theme } from "@matte/theme.slint";
+import { TrackView } from "types.slint";
+import { TrackRow, SpotifyLogo } from "pieces.slint";
+
+export component QueueScreen inherits Rectangle {
+    SpotifyLogo {
+        x: root.width - 96px - self.width;
+        y: 58px;
+    }
+    Text {
+        x: 96px;
+        y: 90px;
+        text: "Up Next";
+        color: Theme.text;
+        font-size: 56px;
+        font-weight: 700;
+    }
+    Text {
+        x: 96px;
+        y: 168px;
+        text: TrackView.from != "" ? TrackView.from : "FROM THE QUEUE";
+        color: #FFFFFFCC;
+        font-size: 22px;
+        font-weight: 700;
+        letter-spacing: 1.5px;
+    }
+    // What plays now, on the left.
+    Rectangle {
+        x: 96px;
+        y: 240px;
+        width: 520px;
+        height: 520px;
+        border-radius: 8px;
+        background: TrackView.has-cover ? transparent : TrackView.color;
+        if TrackView.has-cover: Image {
+            width: 100%;
+            height: 100%;
+            source: TrackView.cover;
+            image-fit: fill;
+        }
+    }
+    Text {
+        x: 96px;
+        y: 790px;
+        width: 520px;
+        text: TrackView.title;
+        color: Theme.text;
+        font-size: 32px;
+        font-weight: 700;
+        overflow: elide;
+    }
+    Text {
+        x: 96px;
+        y: 836px;
+        width: 520px;
+        text: TrackView.by;
+        color: #FFFFFFCC;
+        font-size: 24px;
+        overflow: elide;
+    }
+    Rectangle {
+        x: 700px;
+        y: 230px;
+        width: 1144px;
+        height: 800px;
+        clip: true;
+        Rectangle {
+            property <length> s: max(0, TrackView.queue-focus - 5) * 80px;
+            animate s { duration: Theme.row-scroll; easing: Theme.ease; }
+            y: 0px - self.s;
+            for t[i] in TrackView.up-next: TrackRow {
+                x: 0;
+                y: i * 80px;
+                width: 1124px;
+                card: t;
+                focused: TrackView.queue-focus == i;
+            }
+        }
+    }
+    if TrackView.up-next.length == 0: Text {
+        x: 720px;
+        y: 250px;
+        width: 1000px;
+        text: "Nothing is queued. Play an album or a playlist, or add songs with Add to Up Next.";
+        color: #FFFFFFCC;
+        font-size: 28px;
+        wrap: word-wrap;
+    }
+}

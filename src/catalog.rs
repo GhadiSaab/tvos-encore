@@ -79,7 +79,11 @@ pub struct Item {
     pub kind: Kind,
     pub title: String,
     pub subtitle: String,
+    /// The picture for a tile, about 300 px.
     pub image_url: String,
+    /// The largest there is, for a record in front; empty when it's the same.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub big_image_url: String,
     /// A track's or an episode's length; 0 when unknown.
     #[serde(default)]
     pub duration_ms: u64,
@@ -124,6 +128,15 @@ impl Item {
     /// Whether Soloist can queue it: tracks only.
     pub fn queueable(&self) -> bool {
         self.kind == Kind::Track && !self.uri.is_empty()
+    }
+
+    /// The picture to show big.
+    pub fn big_image(&self) -> &str {
+        if self.big_image_url.is_empty() {
+            &self.image_url
+        } else {
+            &self.big_image_url
+        }
     }
 
     /// The Spotify ID, the URI's last part.

@@ -10,7 +10,7 @@ This runs the sandbox event loop and the Home demo with an in-process
 stand-in for Matte. It creates local sockets, uses local storage in the
 working directory and never starts Soloist. The stand-in accepts commits,
 discards the buffers and sends Frame and Released at 60 Hz. It holds the
-current GPU buffer until replaced. It sends 28 directional keys 250 ms apart
+current GPU buffer until replaced. It sends 28 keys 250 ms apart (along the records, into the player and back)
 from second 1 to second 8, then lets the screen settle.
 
 * `frame_us` times drawing through the Commit reply. Separate the first

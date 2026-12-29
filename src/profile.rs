@@ -118,7 +118,7 @@ fn run_clock(rx: std::sync::mpsc::Receiver<(usize, bool)>, mut event: impl FnMut
             }
         }
         if (60..480).contains(&tick) && tick % 15 == 0 {
-            let action = ["down", "right", "right", "left", "left", "down", "up", "up"][(tick / 15 - 4) % 8];
+            let action = ["right", "right", "ok", "back", "right", "left", "left", "left"][(tick / 15 - 4) % 8];
             key = Some(Instant::now());
             event(json!({"kind":"action","action":action}));
         }

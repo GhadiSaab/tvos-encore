@@ -1,10 +1,12 @@
 //! Where the viewer is and what the remote does there.
 //!
-//! The tabs (Home, Search, Library, Settings) are rows under a tab bar:
-//! Up from the first row goes to the bar, Back goes to the bar and then
-//! Home. Pages open over the tabs (an album, Now Playing, Up Next, signing
-//! in) and Back closes them. Focus moving between tabs never reloads
-//! anything: each tab keeps its place.
+//! The menu's sections: the DJ; Records, Mixes and Artists, each a row of
+//! records, one of them focused; Library and Search, rows of tiles; and
+//! Settings. Up from the first row goes to the menu, Back goes to the menu
+//! and then to Records. On a record OK plays, Down opens its songs. Pages
+//! open over the sections (an album, Now Playing, Up Next, signing in) and
+//! Back closes them. Focus moving between sections never reloads anything:
+//! each keeps its place.
 
 use crate::music::Search;
 use crate::Encore;
@@ -18,30 +20,59 @@ use tvos_encore::spotify::{Detail, Play, Shelf};
 use tvos_encore::trace;
 
 /// Where the viewer is.
-#[derive(Default)]
 pub struct Nav {
     pub tab: Tab,
-    /// The focus is on the tab bar (or in the tab's rows).
+    /// The focus is on the menu (or in the section under it).
     pub on_bar: bool,
     pub bar_focus: usize,
-    /// Home, Search and Library each keep their place.
-    pub grids: [Grid; 3],
+    /// Every section but Settings keeps its place.
+    pub grids: [Grid; 6],
     pub settings_focus: usize,
     pub confirm_forget: bool,
     /// Pages over the tabs, the top one on screen.
     pub pages: Vec<Page>,
+    /// When the remote was last used, or the player opened: left alone for
+    /// `REST`, it shows the cover big (`resting`).
+    pub touched: std::time::Instant,
+    pub resting: bool,
 }
+
+/// How long the player waits before it shows only the cover.
+const REST: std::time::Duration = std::time::Duration::from_secs(120);
 
 impl Nav {
     pub fn new() -> Nav {
-        Nav { on_bar: true, ..Default::default() }
+        Nav {
+            tab: Tab::Records,
+            on_bar: false,
+            bar_focus: Tab::Records as usize,
+            grids: Default::default(),
+            settings_focus: 0,
+            confirm_forget: false,
+            pages: Vec::new(),
+            touched: std::time::Instant::now(),
+            resting: false,
+        }
     }
 
-    /// The tab bar's first tab, when setting up ends or the account goes.
+    /// The records, on the first of them: when setting up ends, the account
+    /// goes or a link opens.
     pub fn home(&mut self) {
-        self.tab = Tab::Home;
-        self.on_bar = true;
-        self.bar_focus = 0;
+        self.tab = Tab::Records;
+        self.on_bar = false;
+        self.bar_focus = Tab::Records as usize;
+        self.grids[Tab::Records as usize] = Grid::default();
+    }
+
+    /// Nothing the viewer does here would be cut short by the player
+    /// opening: no page, no search, no setting.
+    pub fn idle(&self) -> bool {
+        self.pages.is_empty() && (self.on_bar || self.tab.collection() || self.tab == Tab::Dj)
+    }
+
+    fn touch(&mut self) {
+        self.touched = std::time::Instant::now();
+        self.resting = false;
     }
 
     /// Search found something: its first result, if Search shows.
@@ -50,6 +81,16 @@ impl Nav {
             self.on_bar = false;
             self.grids[Tab::Search as usize] = Grid { row: 1, ..Default::default() };
         }
+    }
+
+    /// A guest came or left: on a section there is for them, and on the menu
+    /// while there's nothing in it.
+    pub fn guest(&mut self, guest: bool) {
+        if guest && self.tab.private() {
+            self.tab = Tab::Records;
+        }
+        self.confirm_forget = false;
+        self.focus_bar();
     }
 
     fn focus_bar(&mut self) {
@@ -72,19 +113,32 @@ pub enum Screen {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Tab {
+    Dj = 0,
     #[default]
-    Home = 0,
-    Search = 1,
-    Library = 2,
-    Settings = 3,
+    Records = 1,
+    Mixes = 2,
+    Artists = 3,
+    Library = 4,
+    Search = 5,
+    Settings = 6,
 }
 
 impl Tab {
-    const ALL: [Tab; 4] = [Tab::Home, Tab::Search, Tab::Library, Tab::Settings];
+    const ALL: [Tab; 7] = [Tab::Dj, Tab::Records, Tab::Mixes, Tab::Artists, Tab::Library, Tab::Search, Tab::Settings];
+
+    /// The account's own: not in a guest's menu.
+    fn private(self) -> bool {
+        matches!(self, Tab::Mixes | Tab::Artists | Tab::Library | Tab::Search)
+    }
+
+    /// One row of records.
+    pub fn collection(self) -> bool {
+        matches!(self, Tab::Records | Tab::Mixes | Tab::Artists)
+    }
 }
 
-/// The bar's place for what plays, after the tabs.
-pub const NOW_PLAYING: usize = 4;
+/// The menu's place for what plays, after the sections.
+pub const NOW_PLAYING: usize = 7;
 
 /// A tab's place: the row, and the tile focused in each row.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -93,6 +147,9 @@ pub struct Grid {
     pub cols: Vec<usize>,
     /// Each row's first tile on screen.
     pub firsts: Vec<usize>,
+    /// The record focused, by its URI: it stays focused when the records
+    /// around it change (it moves to the front once it's played).
+    pub uri: String,
 }
 
 /// How long the focus rests on a tile before its page is fetched ahead.
@@ -108,6 +165,18 @@ impl Grid {
 
     pub fn first(&self, row: usize) -> usize {
         self.firsts.get(row).copied().unwrap_or(0)
+    }
+
+    /// A section's records changed: back on the one focused, if it's there.
+    pub fn follow(&mut self, entries: &[Entry]) {
+        let uri = |e: &Entry| e.item().map(|i| i.uri.clone()).unwrap_or_default();
+        let col = self.col(0);
+        if self.uri.is_empty() || entries.get(col).is_some_and(|e| uri(e) == self.uri) {
+            return;
+        }
+        if let Some(there) = entries.iter().position(|e| uri(e) == self.uri) {
+            self.cols = vec![there];
+        }
     }
 
     /// Keep it inside `lens` (each row's length).
@@ -146,6 +215,7 @@ pub struct RowsKey {
     tab: Tab,
     music: u64,
     signed_in: bool,
+    guest: bool,
     logged_in: bool,
     device_name: String,
 }
@@ -154,6 +224,8 @@ pub struct RowsKey {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Act {
     SignIn,
+    /// Spotify's DJ, on this TV.
+    Dj,
     /// How to pick the TV from a phone.
     Pair,
     /// Search these words again.
@@ -237,8 +309,32 @@ pub fn page_key(item: &Item) -> String {
 }
 
 /// The player's controls, left to right.
-pub const CONTROLS: usize = 7;
 const PLAY: usize = 2;
+
+/// The player's buttons.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Control {
+    Shuffle,
+    /// The DJ's own: something else.
+    Dj,
+    Prev,
+    Play,
+    Next,
+    Repeat,
+    Like,
+    Queue,
+}
+
+/// They are drawn in this order (ui/stage.slint). Spotify doesn't shuffle or
+/// repeat what its DJ plays.
+fn controls(dj: bool) -> &'static [Control] {
+    use Control::*;
+    if dj {
+        &[Dj, Prev, Play, Next, Like, Queue]
+    } else {
+        &[Shuffle, Prev, Play, Next, Repeat, Like, Queue]
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct DetailPage {
@@ -356,6 +452,7 @@ impl Encore {
             tab,
             music: self.music.version,
             signed_in: self.account.signed_in(),
+            guest: self.account.guest(),
             logged_in: self.player.playback.logged_in,
             device_name: self.player.device_name.clone(),
         };
@@ -369,34 +466,58 @@ impl Encore {
         rows
     }
 
+    /// Whether a guest has the TV and `tab` has nothing for them.
+    pub fn guest_page(&self, tab: Tab) -> bool {
+        self.account.guest() && !matches!(tab, Tab::Dj | Tab::Settings) && (tab != Tab::Records || self.music.guest.recent.is_empty())
+    }
+
     fn make_rows(&self, tab: Tab) -> Vec<Row> {
         let mut rows = Vec::new();
         let signed_in = self.account.signed_in();
         let music = &self.music;
         let sign_in = || Row::card(Act::SignIn, "Sign in to Spotify".into(), "Bring your playlists, albums, artists and podcasts to the TV.");
+        let pair = || {
+            Row::card(
+                Act::Pair,
+                format!("Pick “{}” once from your phone", self.player.device_name),
+                "In Spotify, tap the devices icon and choose this TV. Then play everything from here.",
+            )
+        };
+        // The account's music isn't a guest's to look through: their own
+        // records, and a page that says so for the rest.
+        if self.guest_page(tab) {
+            let how =
+                format!("Your music is hidden while someone else plays here. To bring it back, pick “{}” in Spotify on your phone.", self.player.device_name);
+            return vec![Row::card(Act::Pair, "Guest".into(), &how)];
+        }
+        if self.account.guest() && tab == Tab::Records {
+            let entries = music.guest_records().into_iter().map(Entry::Music).collect();
+            return vec![Row { kind: RowKind::Shelf, title: String::new(), entries }];
+        }
         match tab {
-            Tab::Home => {
-                if !self.player.playback.logged_in {
-                    rows.push(Row::card(
-                        Act::Pair,
-                        format!("Pick “{}” once from your phone", self.player.device_name),
-                        "In Spotify, tap the devices icon and choose this TV. Then play everything from here.",
-                    ));
+            Tab::Dj => rows.push(if self.player.playback.logged_in {
+                Row::card(Act::Dj, "Start DJ".into(), "Your own radio host. It picks the music and talks between songs.")
+            } else {
+                pair()
+            }),
+            // One row each, what there is to do first.
+            Tab::Records | Tab::Mixes | Tab::Artists => {
+                let mut entries = Vec::new();
+                if tab == Tab::Records && !self.player.playback.logged_in {
+                    entries.extend(pair().entries);
                 }
                 if !signed_in {
-                    rows.push(sign_in());
+                    entries.extend(sign_in().entries);
                 }
-                // Podcasts to go back to.
-                let continuing: Vec<Item> = music.episodes.continuing().take(12).map(|p| p.item.clone()).collect();
-                if !continuing.is_empty() {
-                    rows.push(Row::shelf(Shelf { title: "Continue Listening".into(), items: continuing }));
+                let items = match tab {
+                    Tab::Records => music.records(),
+                    Tab::Mixes => music.mixes(),
+                    _ => music.artists(),
+                };
+                entries.extend(items.into_iter().map(Entry::Music));
+                if !entries.is_empty() {
+                    rows.push(Row { kind: RowKind::Shelf, title: String::new(), entries });
                 }
-                let mut shelves = music.catalog.home();
-                // What played here, when Spotify has no history to give.
-                if !shelves.iter().any(|s| s.title == "Recently played") && !music.recent.recent.is_empty() {
-                    shelves.insert(0, Shelf { title: "Recently played".into(), items: music.recent.recent.clone() });
-                }
-                rows.extend(shelves.into_iter().map(Row::shelf));
             }
             Tab::Search => {
                 let Search { query, results, history, .. } = &music.search;
@@ -414,6 +535,11 @@ impl Encore {
                 rows.extend(results.iter().cloned().map(Row::shelf));
             }
             Tab::Library => {
+                // Podcasts to go back to.
+                let continuing: Vec<Item> = music.episodes.continuing().take(12).map(|p| p.item.clone()).collect();
+                if !continuing.is_empty() {
+                    rows.push(Row::shelf(Shelf { title: "Continue Listening".into(), items: continuing }));
+                }
                 if !signed_in {
                     rows.push(sign_in());
                     if !music.recent.recent.is_empty() {
@@ -421,6 +547,9 @@ impl Encore {
                     }
                 } else {
                     rows.extend(music.catalog.library().into_iter().map(Row::shelf));
+                    if !music.catalog.top_tracks.is_empty() {
+                        rows.push(Row::shelf(Shelf { title: "On repeat".into(), items: music.catalog.top_tracks.clone() }));
+                    }
                 }
             }
             Tab::Settings => {}
@@ -432,9 +561,12 @@ impl Encore {
     pub fn rows_note(&self, tab: Tab) -> String {
         let signed_in = self.account.signed_in();
         let music = &self.music;
+        if self.account.guest() {
+            return format!("Played by your guest. For your own music, pick “{}” in Spotify on your phone.", self.player.device_name);
+        }
         match tab {
-            Tab::Home | Tab::Library if signed_in && music.loading && !music.catalog.loaded => "Loading your music…".into(),
-            Tab::Home | Tab::Library if signed_in && music.error.is_some() => {
+            Tab::Records | Tab::Mixes | Tab::Artists | Tab::Library if signed_in && music.loading && !music.catalog.loaded => "Loading your music…".into(),
+            Tab::Records | Tab::Mixes | Tab::Artists | Tab::Library if signed_in && music.error.is_some() => {
                 music.error.as_ref().map(crate::music::catalog_message).unwrap_or_default().into()
             }
             Tab::Search if music.search.searching => "Searching…".into(),
@@ -442,9 +574,12 @@ impl Encore {
             Tab::Search if signed_in && !music.search.query.is_empty() && music.search.results.is_empty() => {
                 format!("Nothing on Spotify for “{}”. Try other words.", music.search.query)
             }
-            Tab::Home if !signed_in && music.recent.recent.is_empty() && self.player.playback.logged_in => {
+            Tab::Records if !signed_in && music.recent.recent.is_empty() && self.player.playback.logged_in => {
                 "Play something from Spotify on your phone and it shows up here.".into()
             }
+            Tab::Records if signed_in && music.catalog.loaded && music.records().is_empty() => "What you play and the albums you save show up here.".into(),
+            Tab::Mixes if signed_in && music.catalog.loaded && music.mixes().is_empty() => "Your playlists, and the mixes you play here, show up here.".into(),
+            Tab::Artists if signed_in && music.catalog.loaded && music.artists().is_empty() => "The artists you play most and follow show up here.".into(),
             _ => String::new(),
         }
     }
@@ -452,6 +587,7 @@ impl Encore {
     pub fn open(&mut self, page: Page) {
         // One Now Playing: going there again brings it to the top.
         if matches!(page, Page::NowPlaying { .. }) {
+            self.nav.touch();
             if matches!(self.nav.pages.last(), Some(Page::NowPlaying { .. })) {
                 return;
             }
@@ -465,7 +601,7 @@ impl Encore {
     }
 
     fn load_detail(&mut self) {
-        if !self.account.signed_in() {
+        if !self.account.has_session() {
             return;
         }
         let cache = self.app.cache_storage().clone();
@@ -536,7 +672,9 @@ impl Encore {
         }
         let rows = self.rows(self.nav.tab);
         let grid = &self.nav.grids[self.nav.tab as usize];
-        rows.get(grid.row)?.entries.get(grid.col(grid.row))?.item().cloned()
+        let item = rows.get(grid.row)?.entries.get(grid.col(grid.row))?.item().cloned();
+        // A song's record: Down opens its album.
+        item.map(|i| if self.nav.tab.collection() { self.record_page(&i).unwrap_or(i) } else { i })
     }
 
     /// The focus moved: if it rests on an album, a playlist, an artist or
@@ -578,7 +716,65 @@ impl Encore {
         );
     }
 
+    /// What Down on a record opens: its songs.
+    fn record_page(&self, item: &Item) -> Option<Item> {
+        match item.kind {
+            Kind::Track | Kind::Episode if item.album_uri.is_empty() => None,
+            Kind::Track | Kind::Episode => {
+                let mut album = self.music.item(item.album_uri.clone());
+                if album.image_url.is_empty() {
+                    (album.image_url, album.big_image_url) = (item.image_url.clone(), item.big_image_url.clone());
+                }
+                Some(album)
+            }
+            _ => Some(item.clone()),
+        }
+    }
+
+    pub fn has_songs(&self, item: &Item) -> bool {
+        self.record_page(item).is_some()
+    }
+
+    /// OK on a record: it plays, all of it (a song, in its album). What
+    /// plays already opens the player. An artist and a podcast open: there's
+    /// a choice to make.
+    fn play_record(&mut self, item: Item) {
+        let playback = &self.player.playback;
+        let context = playback.context.as_ref().map(|c| c.uri.as_str()).unwrap_or_default();
+        if playback.has_track() && (item.uri == self.player.playing_uri() || item.uri == context) {
+            if !playback.playing() {
+                self.player.send(Command::Play);
+            }
+            return self.open(Page::now_playing());
+        }
+        match item.kind {
+            Kind::Album | Kind::Playlist => {
+                let uri = item.uri.clone();
+                self.player.starting = Some(item);
+                self.play(Play::Context { context_uri: uri.clone(), offset_uri: String::new() }, uri, false, 0);
+            }
+            _ => self.activate(Entry::Music(item)),
+        }
+    }
+
+    /// Once in a while: whether the player was left alone long enough to
+    /// show only the cover.
+    pub fn rest(&mut self) {
+        let due = self.nav.touched.elapsed() >= REST && self.player.playback.playing() && self.screen() == Screen::NowPlaying;
+        if due && !self.nav.resting {
+            self.nav.resting = true;
+            self.draw();
+        }
+    }
+
     pub fn action(&mut self, a: Action) {
+        // The cover alone: the first key brings the player back.
+        let woke = self.nav.resting;
+        self.nav.touch();
+        let on_dj = matches!(self.nav.pages.last(), Some(Page::NowPlaying { row: 1, col: 0 }));
+        if matches!(a, Action::PlayPause | Action::Play | Action::Pause | Action::FastForward | Action::Rewind) || (a == Action::Ok && !on_dj) {
+            self.player.stop_changing();
+        }
         // The media keys, wherever Encore is.
         match a {
             Action::PlayPause => return self.player.play_pause(),
@@ -587,6 +783,7 @@ impl Encore {
             Action::FastForward => return self.player.send(Command::SkipNext),
             Action::Rewind => return self.player.send(Command::SkipPrev),
             Action::Info if self.player.playback.has_track() && self.screen() != Screen::Setup => return self.open(Page::now_playing()),
+            _ if woke => return,
             _ => {}
         }
         match self.screen() {
@@ -650,9 +847,25 @@ impl Encore {
         let lens: Vec<usize> = rows.iter().map(Row::len).collect();
         let tab = self.nav.tab;
         let grid = &mut self.nav.grids[tab as usize];
+        if tab.collection() {
+            grid.follow(&rows[0].entries);
+        }
         grid.fit(&lens);
         let row = grid.row;
         match a {
+            Action::Down | Action::Ok if tab.collection() => {
+                let entry = rows[0].entries[grid.col(0)].clone();
+                match entry {
+                    Entry::Music(item) if a == Action::Ok => self.play_record(item),
+                    Entry::Music(item) => {
+                        if let Some(page) = self.record_page(&item) {
+                            self.open(Page::detail(page));
+                        }
+                    }
+                    act if a == Action::Ok => self.activate(act),
+                    _ => {}
+                }
+            }
             Action::Up if row == 0 => self.nav.focus_bar(),
             Action::Up => grid.row -= 1,
             Action::Down => grid.row = (row + 1).min(lens.len().saturating_sub(1)),
@@ -679,23 +892,33 @@ impl Encore {
             }
             _ => {}
         }
-        self.nav.grids[tab as usize].fit(&lens);
+        let grid = &mut self.nav.grids[tab as usize];
+        grid.fit(&lens);
+        if tab.collection() {
+            grid.uri = rows[0].entries[grid.col(0)].item().map(|i| i.uri.clone()).unwrap_or_default();
+        }
     }
 
     fn bar_action(&mut self, a: Action) {
         let last = if self.player.playback.has_track() { NOW_PLAYING } else { Tab::Settings as usize };
+        let guest = self.account.guest();
         let nav = &mut self.nav;
         nav.bar_focus = nav.bar_focus.min(last);
+        let there = |at: &usize| !guest || !Tab::ALL.get(*at).is_some_and(|t| t.private());
         match a {
-            Action::Left => nav.bar_focus = nav.bar_focus.saturating_sub(1),
-            Action::Right => nav.bar_focus = (nav.bar_focus + 1).min(last),
+            Action::Left => nav.bar_focus = (0..nav.bar_focus).rev().find(there).unwrap_or(nav.bar_focus),
+            Action::Right => nav.bar_focus = (nav.bar_focus + 1..=last).find(there).unwrap_or(nav.bar_focus),
             Action::Down | Action::Ok if nav.bar_focus == NOW_PLAYING => {
                 if a == Action::Ok {
                     self.open(Page::now_playing());
                 }
             }
             Action::Down | Action::Ok => {
-                let has_rows = nav.tab == Tab::Settings || !self.rows(self.nav.tab).is_empty();
+                // A guest's page has nothing to pick: the focus stays in sight.
+                if self.guest_page(self.nav.tab) {
+                    return;
+                }
+                let has_rows = self.nav.tab == Tab::Settings || !self.rows(self.nav.tab).is_empty();
                 if has_rows {
                     self.nav.on_bar = false;
                     if self.nav.tab == Tab::Search && a == Action::Ok && self.music.search.query.is_empty() {
@@ -704,9 +927,9 @@ impl Encore {
                     }
                 }
             }
-            Action::Back if nav.tab != Tab::Home => {
-                nav.tab = Tab::Home;
-                nav.bar_focus = 0;
+            Action::Back if nav.tab != Tab::Records => {
+                nav.tab = Tab::Records;
+                nav.bar_focus = Tab::Records as usize;
             }
             Action::Back => self.app.close(),
             _ => {}
@@ -716,7 +939,7 @@ impl Encore {
             if tab != self.nav.tab {
                 self.nav.tab = tab;
                 self.nav.confirm_forget = false;
-                if tab != Tab::Settings && tab != Tab::Search && !self.music.fresh {
+                if (tab.collection() || tab == Tab::Library) && !self.music.fresh {
                     self.load_catalog();
                 }
             }
@@ -727,11 +950,13 @@ impl Encore {
     pub fn activate(&mut self, entry: Entry) {
         let item = match entry {
             Entry::Act { act: Act::SignIn, .. } => return self.spotify_account(),
+            Entry::Act { act: Act::Dj, .. } => return self.start_dj(),
             Entry::Act { act: Act::Pair, .. } => return self.app.flash("Open Spotify on your phone and pick this TV from the devices list", Tone::Info),
             Entry::Act { act: Act::Search(q), .. } => return self.run_search(&q),
             Entry::Field => return self.type_search(),
             Entry::Music(item) => item,
         };
+        self.player.starting = item.kind.plays().then(|| item.clone());
         match item.kind {
             Kind::Track => {
                 let play = if item.album_uri.is_empty() {
@@ -762,7 +987,7 @@ impl Encore {
         let icons = crate::Icons::get(&self.ui);
         vec![
             row("Name on Spotify", &self.player.device_name, "What phones show in their list of devices", icons.get_tv(), 0),
-            if self.account.signed_in() {
+            if self.account.has_session() {
                 row("Spotify account", "Signed in", "Your music on the TV. OK signs out", icons.get_check_circle(), 1)
             } else {
                 row("Spotify account", "Sign in", "Search and your library, with a phone sign-in", icons.get_phone(), 0)
@@ -856,6 +1081,7 @@ impl Encore {
                     // Not loaded (signed out): Soloist plays the URI itself.
                     _ => (Play::Context { context_uri: h.uri.clone(), offset_uri: String::new() }, h.uri.clone()),
                 };
+                self.player.starting = Some(h.clone());
                 // An episode's page: it resumes.
                 let at = self.music.episodes.start_at(&h);
                 self.play(play, fallback, shuffle, at);
@@ -889,6 +1115,7 @@ impl Encore {
         } else {
             Play::Context { context_uri: data.context_uri.clone(), offset_uri: track.uri.clone() }
         };
+        self.player.starting = Some(track.clone());
         let at = self.music.episodes.start_at(track);
         self.play(play, track.uri.clone(), false, at);
     }
@@ -898,6 +1125,9 @@ impl Encore {
     fn now_playing_action(&mut self, a: Action) {
         let Some(Page::NowPlaying { row, col }) = self.nav.pages.last_mut() else { return };
         let player = &self.player;
+        let controls = controls(player.dj_plays());
+        // The DJ came or left: there may be fewer.
+        *col = (*col).min(controls.len() - 1);
         match (a, *row) {
             (Action::Back, _) => {
                 self.nav.pages.pop();
@@ -915,21 +1145,22 @@ impl Encore {
             }
             (Action::Ok, 0) => player.play_pause(),
             (Action::Left, _) => *col = col.saturating_sub(1),
-            (Action::Right, _) => *col = (*col + 1).min(CONTROLS - 1),
+            (Action::Right, _) => *col = (*col + 1).min(controls.len() - 1),
             (Action::Menu, _) => self.open(Page::Queue { focus: 0 }),
-            (Action::Ok, _) => match *col {
-                0 => player.send(Command::SetShuffle(!player.playback.shuffle)),
-                1 => player.send(Command::SkipPrev),
-                PLAY => player.play_pause(),
-                3 => player.send(Command::SkipNext),
-                4 => player.send(Command::SetRepeat(Repeat::parse(&player.playback.repeat).next())),
-                5 => {
+            (Action::Ok, _) => match controls[*col] {
+                Control::Dj => self.change_dj(),
+                Control::Shuffle => player.send(Command::SetShuffle(!player.playback.shuffle)),
+                Control::Prev => player.send(Command::SkipPrev),
+                Control::Play => player.play_pause(),
+                Control::Next => player.send(Command::SkipNext),
+                Control::Repeat => player.send(Command::SetRepeat(Repeat::parse(&player.playback.repeat).next())),
+                Control::Like => {
                     let uri = player.playing_uri();
                     if uri.starts_with("spotify:track:") {
                         self.toggle_saved(&Item { uri, kind: Kind::Track, ..Default::default() });
                     }
                 }
-                _ => self.open(Page::Queue { focus: 0 }),
+                Control::Queue => self.open(Page::Queue { focus: 0 }),
             },
             _ => {}
         }
@@ -969,6 +1200,22 @@ mod tests {
         assert_eq!(d.note(false), "", "signed out, nothing was asked");
         d.data = Some(Detail { header: d.item.clone(), ..Default::default() });
         assert_eq!(d.note(true), "Nothing here yet.");
+    }
+
+    #[test]
+    fn the_record_focused_stays_focused_as_the_records_move() {
+        let record = |id: &str| Entry::Music(Item { uri: format!("spotify:album:{id}"), kind: Kind::Album, ..Default::default() });
+        let mut g = Grid { cols: vec![2], uri: "spotify:album:c".into(), ..Default::default() };
+        // Played: it comes first.
+        g.follow(&[record("c"), record("a"), record("b")]);
+        assert_eq!(g.col(0), 0);
+        // Gone: the place stays.
+        g.follow(&[record("a"), record("b")]);
+        assert_eq!(g.col(0), 0);
+        // On something to do, or never moved: the place stays too.
+        let mut g = Grid::default();
+        g.follow(&[record("a")]);
+        assert_eq!(g.col(0), 0);
     }
 
     #[test]

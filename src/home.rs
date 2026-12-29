@@ -105,7 +105,7 @@ impl Encore {
             self.home.published.insert(PLAYLISTS, None);
         }
         let dir = self.home_dir();
-        let (title, items) = row(&self.music.recent.recent, &self.music.catalog, &self.music.episodes, self.account.signed_in());
+        let (title, items) = row(&self.music.recent.recent, &self.music.catalog, &self.music.episodes, self.account.has_session());
         let mut wanted = HashSet::new();
         let covers: Vec<String> = items
             .iter()

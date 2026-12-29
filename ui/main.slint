@@ -1,23 +1,26 @@
 // Encore's window: one screen at a time (`place`), each in its own file:
-//   0 setup  1 status  3 browse (tabs)  4 a page  5 now playing
-//   6 up next  7 sign in
+//   0 setup  1 status  3 browse (the menu's sections)  4 a page
+//   5 now playing  6 up next  7 sign in
+// Browse and Now Playing are one stage, so a record goes from one to the
+// other. The colours behind stay as screens change over them.
 // Everything is laid out at 1920 × 1080; the system scales it. What the
 // screens show comes through the globals in types.slint.
 //
 // Speed: Encore keeps its models and only changes what changed, so a key
-// press moves the focus and nothing is rebuilt. Only geometry animates.
+// press moves the focus and nothing is rebuilt. What always moves (the light
+// behind, a record turning) does 30 times a second, not at each refresh.
 
 import { Theme, Icons } from "@matte/theme.slint";
 import { SettingRow } from "@matte/types.slint";
-import { Card, Row, SetupRow, Button, Layout, SetupView, StatusView, BrowseView, TrackView, PageView, Glyphs, Ui } from "types.slint";
+import { Card, Row, SetupRow, Button, Layout, SetupView, StatusView, BrowseView, TrackView, PageView, Glyphs, Shapes, Ui } from "types.slint";
 import { SetupScreen } from "setup.slint";
 import { StatusScreen } from "status.slint";
-import { BrowseScreen } from "browse.slint";
+import { StageScreen } from "stage.slint";
 import { PageScreen } from "page.slint";
-import { NowPlayingScreen, QueueScreen } from "now-playing.slint";
+import { QueueScreen } from "queue.slint";
 import { AccountScreen } from "account.slint";
 
-export { Ui, SettingRow, Icons, Card, Row, SetupRow, Button, Layout, SetupView, StatusView, BrowseView, TrackView, PageView, Glyphs }
+export { Ui, SettingRow, Icons, Card, Row, SetupRow, Button, Layout, SetupView, StatusView, BrowseView, TrackView, PageView, Glyphs, Shapes }
 
 export component EncoreWindow inherits Window {
     preferred-width: 1920px;
@@ -38,9 +41,16 @@ export component EncoreWindow inherits Window {
 
     if root.place == 0: SetupScreen { }
     if root.place == 1: StatusScreen { }
-    if root.place == 3: BrowseScreen { }
+    if root.place >= 3 && root.place <= 6: Image {
+        width: 100%;
+        height: 100%;
+        source: Ui.mood;
+        image-fit: fill;
+    }
+    if root.place == 3 || root.place == 5: StageScreen {
+        player: root.place == 5;
+    }
     if root.place == 4: PageScreen { }
-    if root.place == 5: NowPlayingScreen { }
     if root.place == 6: QueueScreen { }
     if root.place == 7: AccountScreen { }
 }

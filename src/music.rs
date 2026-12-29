@@ -1,4 +1,4 @@
-//! The viewer's music: Home's and the library's shelves, search, what
+//! The viewer's music: the records and the library's shelves, search, what
 //! played here, and what's in Liked Songs.
 
 use crate::Encore;
@@ -8,9 +8,16 @@ use std::time::{Duration, Instant};
 use tvos_encore::catalog::{Item, Kind, Library};
 use tvos_encore::episodes::Episodes;
 use tvos_encore::error::{Error, Result};
+use tvos_encore::soloist::Entity;
 use tvos_encore::spotify::{Catalog, Detail, Shelf};
 
 pub const SEARCHES_KEY: &str = "recent-searches";
+/// The mixes played on this TV.
+pub const MIXES_KEY: &str = "mixes";
+/// Spotify's DJ, a playlist only Spotify's own players play.
+pub const DJ: &str = "spotify:playlist:37i9dQZF1EYkqdzj48dyYq";
+/// Records in a section, at most.
+const MOST: usize = 80;
 /// Home's and the library's music as last loaded, in the cache: shown at
 /// once on the next start while Spotify is asked again.
 pub const CATALOG_KEY: &str = "catalog-v1";
@@ -61,6 +68,11 @@ impl Pages {
 pub struct Music {
     /// What played on this TV, for when Spotify has no history to give.
     pub recent: Library,
+    /// Playlists that played on this TV and aren't in the viewer's own:
+    /// Daily Mixes, Discover Weekly… Spotify's Web API doesn't list them.
+    pub mixes: Library,
+    /// What a guest played on this TV, while they have it.
+    pub guest: Library,
     pub catalog: Catalog,
     /// The whole catalog came from Spotify since Encore started (not only
     /// from the cache).
@@ -87,6 +99,8 @@ impl Music {
     pub fn new(recent: Library, history: Vec<String>) -> Music {
         Music {
             recent,
+            mixes: Library::default(),
+            guest: Library::default(),
             catalog: Catalog::default(),
             fresh: false,
             loading: false,
@@ -113,6 +127,50 @@ impl Music {
         self.touch();
     }
 
+    /// The records: what played, here and then elsewhere, and the albums
+    /// saved; one of each sleeve.
+    pub fn records(&self) -> Vec<Item> {
+        let played = self.recent.recent.iter().chain(&self.catalog.recent).filter(|i| i.kind != Kind::Artist);
+        one_of_each(played.chain(&self.catalog.albums), |i| if i.kind == Kind::Track && !i.album_uri.is_empty() { &i.album_uri } else { &i.uri })
+    }
+
+    /// A guest's: what they played.
+    pub fn guest_records(&self) -> Vec<Item> {
+        one_of_each(self.guest.recent.iter(), |i| if i.album_uri.is_empty() { &i.uri } else { &i.album_uri })
+    }
+
+    /// The mixes played here, then the viewer's playlists.
+    pub fn mixes(&self) -> Vec<Item> {
+        one_of_each(self.mixes.recent.iter().chain(&self.catalog.playlists), |i| &i.uri)
+    }
+
+    /// The artists played most, then those followed.
+    pub fn artists(&self) -> Vec<Item> {
+        one_of_each(self.catalog.top_artists.iter().chain(&self.catalog.artists), |i| &i.uri)
+    }
+
+    /// Music plays from `context`: whether it's a mix to keep.
+    pub fn keep_mix(&mut self, context: &Entity) -> bool {
+        let ours = context.uri == DJ || self.catalog.playlists.iter().any(|p| p.uri == context.uri);
+        if ours || !context.uri.starts_with("spotify:playlist:") || context.name().is_empty() {
+            return false;
+        }
+        let mix = Item {
+            uri: context.uri.clone(),
+            kind: Kind::Playlist,
+            title: context.name().into(),
+            subtitle: "Played on this TV".into(),
+            image_url: context.cover("large").unwrap_or_default().into(),
+            ..Default::default()
+        };
+        if self.mixes.recent.first() == Some(&mix) {
+            return false;
+        }
+        self.mixes.remember(mix);
+        self.touch();
+        true
+    }
+
     /// What the rows are made of changed.
     pub fn touch(&mut self) {
         self.version += 1;
@@ -122,7 +180,7 @@ impl Music {
     /// picture), or in words of its own until Spotify says.
     pub fn item(&self, uri: String) -> Item {
         let c = &self.catalog;
-        let shelves = [&self.recent.recent, &c.recent, &c.playlists, &c.albums, &c.artists, &c.shows, &c.top_tracks, &c.top_artists];
+        let shelves = [&self.recent.recent, &self.mixes.recent, &c.recent, &c.playlists, &c.albums, &c.artists, &c.shows, &c.top_tracks, &c.top_artists];
         let episodes = self.episodes.places.iter().map(|p| &p.item);
         let known = shelves.into_iter().flatten().chain(episodes).find(|i| i.uri == uri && !i.title.is_empty()).cloned();
         known.unwrap_or_else(|| Item::from_uri(uri))
@@ -133,20 +191,26 @@ impl Music {
     }
 }
 
-/// Why Home and Library are empty, for the viewer: an account Spotify
+/// `items`, the first of each `sleeve`, those with a name.
+fn one_of_each<'a>(items: impl Iterator<Item = &'a Item>, sleeve: impl Fn(&'a Item) -> &'a String) -> Vec<Item> {
+    let mut seen = HashSet::new();
+    items.filter(|i| !i.title.is_empty() && seen.insert(sleeve(i))).take(MOST).cloned().collect()
+}
+
+/// Why the records and Library are empty, for the viewer: an account Spotify
 /// won't let use the household's app says how to fix it.
 pub fn catalog_message(err: &Error) -> &'static str {
     match err {
         Error::NotListed => {
             "Spotify won't let this account use your Spotify app yet. On Spotify for Developers, open your app, Settings, User Management, add this account's email, then sign in again."
         }
-        _ => "Your music couldn't load. Check the TV's connection, then open Home again.",
+        _ => "Your music couldn't load. Check the TV's connection, then open Records again.",
     }
 }
 
 impl Encore {
     pub fn load_catalog(&mut self) {
-        if !self.account.signed_in() || self.music.loading {
+        if !self.account.has_session() || self.music.loading {
             return;
         }
         self.music.loading = true;
@@ -180,6 +244,9 @@ impl Encore {
         let query = query.trim().to_string();
         if query.is_empty() {
             return;
+        }
+        if self.account.guest() {
+            return self.app.flash("Search comes back with your music", Tone::Info);
         }
         // Only the account can search. (Links open all the same.)
         if !self.account.signed_in() {
@@ -231,6 +298,10 @@ impl Encore {
     /// Put `item` in the library or take it out: Liked Songs for a song,
     /// following for an artist, saved for the rest.
     pub fn toggle_saved(&mut self, item: &Item) {
+        // Theirs isn't this TV's to change, and the account's isn't theirs.
+        if self.account.guest() {
+            return self.app.flash("Like it on your phone: this TV is signed in to another account", Tone::Info);
+        }
         if !self.account.signed_in() {
             return self.spotify_account();
         }
@@ -301,6 +372,32 @@ mod tests {
         assert!(m.search.query.is_empty() && !m.search.searching);
         assert_eq!(m.search.history, ["lo-fi"]);
         assert!(m.version > version, "the rows are made again");
+    }
+
+    #[test]
+    fn records_are_what_played_then_saved_albums_one_of_each() {
+        let item = |uri: &str, album: &str| Item { title: uri.into(), album_uri: album.into(), ..Item::from_uri(uri.into()) };
+        let song = |id: &str, album: &str| item(&format!("spotify:track:{id}"), &format!("spotify:album:{album}"));
+        let mut m = Music::new(Library { recent: vec![song("1", "a")] }, vec![]);
+        m.catalog.recent = vec![song("2", "a"), song("3", "b"), item("spotify:artist:x", ""), item("spotify:playlist:p", "")];
+        m.catalog.albums = vec![item("spotify:album:b", ""), item("spotify:album:c", "")];
+        let uris: Vec<String> = m.records().into_iter().map(|i| i.uri).collect();
+        assert_eq!(uris, ["spotify:track:1", "spotify:track:3", "spotify:playlist:p", "spotify:album:c"]);
+    }
+
+    #[test]
+    fn a_mix_played_here_is_kept_a_playlist_of_yours_is_not_twice() {
+        let from =
+            |uri: &str, name: &str| -> Entity { serde_json::from_value(serde_json::json!({"uri": uri, "decorations": {"identity": {"name": name}}})).unwrap() };
+        let mut m = Music::new(Library::default(), vec![]);
+        m.catalog.playlists = vec![Item { title: "Mine".into(), ..Item::from_uri("spotify:playlist:mine".into()) }];
+        assert!(m.keep_mix(&from("spotify:playlist:daily", "Daily Mix 1")));
+        assert!(!m.keep_mix(&from("spotify:playlist:daily", "Daily Mix 1")), "once");
+        for (uri, name) in [("spotify:playlist:mine", "Mine"), (DJ, "DJ"), ("spotify:album:a", "A"), ("spotify:playlist:later", "")] {
+            assert!(!m.keep_mix(&from(uri, name)), "{uri}");
+        }
+        let names: Vec<String> = m.mixes().into_iter().map(|i| i.title).collect();
+        assert_eq!(names, ["Daily Mix 1", "Mine"]);
     }
 
     #[test]

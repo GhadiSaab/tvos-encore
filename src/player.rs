@@ -42,7 +42,26 @@ pub struct Player {
     /// What played here when music was last asked for: it goes on until the
     /// music asked for comes, and isn't it.
     before: Option<Before>,
+    /// The music asked for, as the player shows it until it comes.
+    pub starting: Option<Item>,
+    /// The DJ was asked for something else: on the way to where it talks
+    /// next.
+    change: Option<Change>,
 }
+
+/// Skipping the songs left before the DJ talks again, as its button does in
+/// Spotify's own apps.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Change {
+    at: f64,
+    /// Songs it may still skip.
+    left: u8,
+}
+
+/// The DJ plays about five songs between its words. More than this many, or
+/// this long in ms: what plays then stays.
+const CHANGE_SKIPS: u8 = 15;
+const CHANGE_WAIT: f64 = 8_000.0;
 
 /// What played on this TV when something else was asked for.
 #[derive(Debug, Clone, PartialEq)]
@@ -81,13 +100,53 @@ impl Player {
             asked: None,
             awaited: None,
             before: None,
+            starting: None,
+            change: None,
         }
+    }
+
+    /// The music asked for that hasn't come yet at `now`.
+    pub fn on_its_way(&self, now: f64) -> Option<&Item> {
+        if self.changing(now) {
+            return self.starting.as_ref();
+        }
+        let since = now - self.asked.filter(|at| waits(*at, now))?;
+        self.starting.as_ref().filter(|i| !self.came(&i.uri, since))
+    }
+
+    /// Whether the DJ talks: between its songs Soloist plays what it says,
+    /// which isn't a song.
+    pub fn dj_talks(&self) -> bool {
+        self.playing_uri().starts_with("spotify:media:")
+    }
+
+    pub fn dj_plays(&self) -> bool {
+        self.playback.has_track() && self.playback.context.as_ref().is_some_and(|c| c.uri == crate::music::DJ)
+    }
+
+    fn changing(&self, now: f64) -> bool {
+        self.change.is_some_and(|c| now - c.at < CHANGE_WAIT)
+    }
+
+    /// The viewer asked for something else: what the DJ was asked waits no
+    /// more.
+    pub fn stop_changing(&mut self) {
+        self.change = None;
+    }
+
+    /// Something else plays at `now`, on the way to the DJ's words: whether
+    /// to skip it too.
+    fn change_goes_on(&mut self, now: f64) -> bool {
+        let still = self.changing(now) && self.dj_plays() && !self.dj_talks();
+        self.change = self.change.filter(|c| still && c.left > 0).map(|c| Change { left: c.left - 1, ..c });
+        self.change.is_some()
     }
 
     /// Music is asked for at `now`.
     fn asks(&mut self, now: f64) {
         self.asked = Some(now);
         self.awaited = None;
+        self.change = None;
         self.before = self.playback.has_track().then(|| Before { uri: self.playing_uri(), position: self.playback.position, playing: self.playback.playing() });
     }
 
@@ -386,6 +445,15 @@ impl Encore {
                 }
                 self.log_playing(&old_uri, &old_status);
                 let uri = self.player.playing_uri();
+                if uri != old_uri && self.player.change.is_some() {
+                    let now = self.now();
+                    if self.player.change_goes_on(now) {
+                        return self.player.send(Command::SkipNext);
+                    }
+                    if !self.player.playback.playing() {
+                        self.player.send(Command::Play);
+                    }
+                }
                 if uri != old_uri {
                     // The episode that played: where it stopped.
                     if let Some((item, at)) = &was {
@@ -396,6 +464,7 @@ impl Encore {
                 // What plays, in the recent list: Soloist tells the URI
                 // first and its name and cover a moment later.
                 self.remember_playing();
+                self.keep_mix();
                 // An episode resuming through Soloist alone: there now.
                 if let Some((want, at)) = self.player.seek_to.clone() {
                     if want == uri && self.player.playback.playing() {
@@ -412,7 +481,7 @@ impl Encore {
                 }
                 // A phone picked the TV: show what plays, unless the
                 // viewer is somewhere in the app.
-                if !had_track && self.player.playback.has_track() && self.nav.pages.is_empty() && self.nav.on_bar && !self.account.setup {
+                if !had_track && self.player.playback.has_track() && self.nav.idle() && !self.account.setup {
                     self.open(Page::now_playing());
                 }
                 self.leave_now_playing();
@@ -461,6 +530,10 @@ impl Encore {
             }
             None => {}
         }
+        if self.player.change.is_some() && !self.player.changing(self.now()) {
+            self.player.stop_changing();
+            self.draw();
+        }
         if self.player.never_came(self.now()) {
             self.leave_now_playing();
             self.app.flash("The music didn't start on this TV. Try again", Tone::Warning);
@@ -481,13 +554,20 @@ impl Encore {
         manager::log_soloists_end(self.app.data_dir());
     }
 
-    fn remember_playing(&mut self) {
+    pub fn remember_playing(&mut self) {
         let Some(item) = self.player.playback.item.as_ref().and_then(Item::from_entity) else {
             return;
         };
         // Not before it has a name; once only (Soloist says a lot).
-        if item.title.is_empty() || self.music.recent.recent.first() == Some(&item) {
+        let guest = self.account.guest();
+        let played = if guest { &mut self.music.guest } else { &mut self.music.recent };
+        if self.player.dj_talks() || item.title.is_empty() || played.recent.first() == Some(&item) {
             return;
+        }
+        // A guest's songs aren't the account's: kept until they leave.
+        if guest {
+            played.remember(item);
+            return self.music.touch();
         }
         self.music.recent.remember(item);
         self.music.touch();
@@ -495,6 +575,50 @@ impl Encore {
             log::warn!("encore: recent music couldn't be saved: {err}");
         }
         self.publish_home();
+    }
+
+    /// The mix that plays, if it's one Spotify wouldn't list.
+    fn keep_mix(&mut self) {
+        let Some(context) = self.player.playback.context.clone().filter(|_| self.player.playback.has_track() && !self.account.guest()) else { return };
+        if self.music.keep_mix(&context) {
+            if let Err(err) = self.app.local_storage().set_json(crate::music::MIXES_KEY, &self.music.mixes) {
+                log::warn!("encore: the mixes couldn't be saved: {err}");
+            }
+        }
+    }
+
+    /// Spotify's DJ. Only Soloist can play it: the Web API doesn't know it.
+    pub fn start_dj(&mut self) {
+        if self.player.dj_plays() {
+            if !self.player.playback.playing() {
+                self.player.send(Command::Play);
+            }
+            return self.open(Page::now_playing());
+        }
+        if !self.ready_to_play() {
+            return;
+        }
+        trace::begin("the DJ");
+        if !self.player.playback.active {
+            self.player.send(Command::Activate);
+        }
+        self.player.send(Command::PlayUri(crate::music::DJ.into()));
+        self.player.starting = Some(Item { title: "DJ".into(), subtitle: "Tuning in…".into(), ..Item::from_uri(crate::music::DJ.into()) });
+        let now = self.now();
+        self.player.asks(now);
+        self.open(Page::now_playing());
+    }
+
+    /// The DJ's button: something else. Soloist has no command for it, but
+    /// its queue goes up to the DJ's next words: skip to them.
+    pub fn change_dj(&mut self) {
+        let now = self.now();
+        if self.player.changing(now) || !self.player.dj_plays() {
+            return;
+        }
+        self.player.change = Some(Change { at: now, left: CHANGE_SKIPS });
+        self.player.starting = Some(Item { title: "DJ".into(), subtitle: "Finding something else…".into(), ..Item::from_uri(crate::music::DJ.into()) });
+        self.player.send(Command::SkipNext);
     }
 
     /// The name phones show, from the keyboard.
@@ -527,7 +651,7 @@ impl Encore {
     }
 
     fn note_episode_at(&mut self, item: &Item, at_ms: u64, now: bool) {
-        if item.kind != Kind::Episode {
+        if item.kind != Kind::Episode || self.account.guest() {
             return;
         }
         let when = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
@@ -551,6 +675,7 @@ impl Encore {
     /// resuming).
     pub fn play(&mut self, play: Play, fallback: String, shuffle: bool, at_ms: u64) {
         if !self.ready_to_play() {
+            self.player.starting = None;
             return;
         }
         trace::begin(format_args!("{play:?} from {at_ms} ms, shuffle {shuffle}"));
@@ -735,6 +860,41 @@ mod tests {
         let mut p = start();
         p.awaited = None;
         assert_eq!(p.rescue(6_000.0), None);
+    }
+
+    #[test]
+    fn the_dj_s_button_skips_to_its_next_words() {
+        let plays = |p: &mut Player, uri: &str, context: &str| {
+            let json = format!(
+                r#"{{"type":"playback_state","status":"playing","is_active":true,"item":{{"uri":"{uri}"}},"context":{{"uri":"{context}"}},"position":{{}},"volume":100,"options":{{}}}}"#
+            );
+            p.playback.apply(Event::parse(&json).unwrap());
+        };
+        let asked = |left| {
+            let mut p = Player::new("TV".into());
+            p.change = Some(Change { at: 0.0, left });
+            p
+        };
+        let mut p = asked(15);
+        for song in ["spotify:track:1", "spotify:track:2"] {
+            plays(&mut p, song, crate::music::DJ);
+            assert!(p.change_goes_on(100.0), "{song}");
+        }
+        plays(&mut p, "spotify:media:words", crate::music::DJ);
+        assert!(!p.change_goes_on(200.0) && p.change.is_none(), "there");
+        plays(&mut p, "spotify:track:3", crate::music::DJ);
+        assert!(!p.change_goes_on(300.0), "its next song stays");
+        // It never talks, it takes too long, or a phone plays something else.
+        let mut p = asked(1);
+        plays(&mut p, "spotify:track:1", crate::music::DJ);
+        assert!(p.change_goes_on(0.0) && !p.change_goes_on(0.0));
+        assert!(!asked(15).change_goes_on(0.0), "nothing plays");
+        let mut p = asked(15);
+        plays(&mut p, "spotify:track:1", crate::music::DJ);
+        assert!(!p.change_goes_on(CHANGE_WAIT));
+        let mut p = asked(15);
+        plays(&mut p, "spotify:track:1", "spotify:album:a");
+        assert!(!p.change_goes_on(0.0));
     }
 
     #[test]

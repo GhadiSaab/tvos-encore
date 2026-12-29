@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+- A new look: your music is a collection of records. The one in front is big,
+  half out of its sleeve, in the colours of its cover. OK plays it where it is,
+  Down opens its songs.
+- Spotify's DJ starts from the TV, and its button in the player asks it for
+  something else.
+- Mixes that Spotify makes for you stay in Mixes once they played on the TV.
+- The player opens around the record, and leaves only the cover after two
+  minutes without the remote.
+- When someone else's phone takes the TV, your music hides until you're back:
+  they get a shelf of what they play, and nothing of theirs stays.
+- Covers are whole, never blurred, with Spotify's logo beside them, as Spotify
+  asks.
+
 ## [0.8.6] - 2026-12-29
 
 - A song started on the TV no longer plays in another Spotify app with the

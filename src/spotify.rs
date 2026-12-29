@@ -44,23 +44,6 @@ pub struct Catalog {
 }
 
 impl Catalog {
-    /// Home: what to play now, then the viewer's favourites.
-    pub fn home(&self) -> Vec<Shelf> {
-        let mut shelves = Vec::new();
-        let mut add = |title: &str, items: &[Item]| {
-            if !items.is_empty() {
-                shelves.push(Shelf { title: title.into(), items: items.iter().take(24).cloned().collect() });
-            }
-        };
-        add("Recently played", &self.recent);
-        add("Your playlists", &self.playlists);
-        add("On repeat", &self.top_tracks);
-        add("Your top artists", &self.top_artists);
-        add("Saved albums", &self.albums);
-        add("Podcasts", &self.shows);
-        shelves
-    }
-
     /// The library: everything saved, by kind, Liked Songs first.
     pub fn library(&self) -> Vec<Shelf> {
         let mut playlists = vec![liked_songs()];
@@ -209,6 +192,15 @@ impl Api {
             ("Episodes", r.episodes.items.into_iter().flatten().map(RawEpisode::into_item).collect()),
         ];
         Ok(shelves.into_iter().filter(|(_, items)| !items.is_empty()).map(|(title, items)| Shelf { title: title.into(), items }).collect())
+    }
+
+    /// Whose account this is.
+    pub fn user(&self) -> Result<String> {
+        #[derive(serde::Deserialize)]
+        struct Me {
+            id: String,
+        }
+        Ok(self.get::<Me>(&format!("{BASE}/me"))?.id)
     }
 
     /// The viewer's music, each part at once; a part that fails stays as
@@ -710,6 +702,7 @@ impl RawTrack {
             kind: Kind::Track,
             title: self.name,
             subtitle: join_names(self.artists.iter().map(|artist| artist.name.as_str())),
+            big_image_url: self.album.as_ref().map(|album| large_image(&album.images)).unwrap_or_default(),
             image_url: self.album.as_ref().map(|album| tile_image(&album.images)).unwrap_or_default(),
             duration_ms: self.duration_ms,
             album_uri: self.album.map(|a| a.uri).unwrap_or_default(),
@@ -747,6 +740,7 @@ impl RawAlbum {
             kind: Kind::Album,
             title: self.name,
             subtitle: if by.is_empty() { join_dot(&[kind, &year]) } else { by },
+            big_image_url: large_image(&self.images),
             image_url: tile_image(&self.images),
             ..Default::default()
         }
@@ -791,6 +785,7 @@ impl RawArtist {
             kind: Kind::Artist,
             title: self.name,
             subtitle: "Artist".into(),
+            big_image_url: large_image(&self.images),
             image_url: tile_image(&self.images),
             ..Default::default()
         }
@@ -839,6 +834,7 @@ impl RawPlaylist {
             kind: Kind::Playlist,
             title: self.name,
             subtitle: if self.owner.display_name.is_empty() { "Playlist".into() } else { format!("Playlist · {}", self.owner.display_name) },
+            big_image_url: large_image(self.images.as_deref().unwrap_or_default()),
             image_url: tile_image(self.images.as_deref().unwrap_or_default()),
             ..Default::default()
         }
@@ -1207,9 +1203,8 @@ mod tests {
     }
 
     #[test]
-    fn home_and_library_are_shelves_of_what_there_is() {
-        let c = Catalog { recent: vec![Item::default()], albums: vec![Item::default()], loaded: true, ..Default::default() };
-        assert_eq!(c.home().iter().map(|s| s.title.as_str()).collect::<Vec<_>>(), ["Recently played", "Saved albums"]);
+    fn the_library_is_shelves_of_what_there_is() {
+        let c = Catalog { albums: vec![Item::default()], loaded: true, ..Default::default() };
         let lib = c.library();
         assert_eq!(lib[0].items[0].title, "Liked Songs");
         assert_eq!(lib.iter().map(|s| s.title.as_str()).collect::<Vec<_>>(), ["Playlists", "Albums"]);
